@@ -128,11 +128,13 @@ class NativeCleanupTests(unittest.TestCase):
             targets.append(target)
             (target / "compiled-output").touch()
 
-        with patch("sys.argv", ["native-check.py", "coverage"]), \
-                patch.object(native.subprocess, "run", cargo), \
-                patch.object(native, "check_coverage") as gate:
-            native.main()
-            gate.assert_called_once()
+        with tempfile.TemporaryDirectory() as receipt_directory:
+            receipt = str(Path(receipt_directory) / "native.info")
+            with patch("sys.argv", ["native-check.py", "coverage", "--lcov", receipt]), \
+                    patch.object(native.subprocess, "run", cargo), \
+                    patch.object(native, "check_coverage") as gate:
+                native.main()
+                gate.assert_called_once()
         self.assertEqual(len(targets), 1)
         self.assertFalse(targets[0].exists())
 
