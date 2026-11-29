@@ -6,7 +6,11 @@ case "$mode" in lock|verify|export|browser|lower-lock|lower) ;; *) exit 2 ;; esa
 source_root=$PWD
 version=$(cargo pkgid --locked | sed 's/.*@//')
 case "$version" in ''|*[!0-9A-Za-z.-]*) echo "Invalid package identity" >&2; exit 1 ;; esac
-artifact=${DEBUGBUNDLE_CANDIDATE_ARTIFACT:-"$CARGO_TARGET_DIR/package/debugbundle-$version.crate"}
+case "$mode" in
+    export) local_artifact="$CARGO_TARGET_DIR/package/debugbundle-$version.crate" ;;
+    *) local_artifact="$source_root/.tmp/packages/debugbundle-$version.crate" ;;
+esac
+artifact=${DEBUGBUNDLE_CANDIDATE_ARTIFACT:-"$local_artifact"}
 if [ -n "${DEBUGBUNDLE_CANDIDATE_ARTIFACT:-}" ]; then
     sh scripts/check-candidate.sh
 fi
@@ -75,7 +79,7 @@ sha256sum "$artifact" "$source_root/Cargo.lock" Cargo.lock > "$output/checksums.
 if [ "$mode" = browser ]; then
     timeout 600 cargo build --locked --offline -p artifact-browser-host
     mkdir -p "$source_root/.tmp/browser-qualification"
-    cp "$CARGO_TARGET_DIR/debug/artifact-browser-host" "$source_root/.tmp/browser-qualification/host"
+    cp "$CARGO_TARGET_DIR/debug/artifact-browser-host" "${DEBUGBUNDLE_BROWSER_HOST:-$source_root/.tmp/browser-qualification/host}"
     cp "$output/checksums.txt" "$output/consumer-metadata.json" "$output/toolchain.txt" "$source_root/.tmp/browser-qualification/"
     echo "Browser host built against the extracted candidate, not checkout source"
     exit 0

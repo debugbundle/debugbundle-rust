@@ -16,7 +16,7 @@ for (const framework of ["axum","actix"]) {
   const profile = await mkdtemp(join(tmpdir(),"rust-browser-"));
   let browser;
   const resultPath = join(output,`${framework}.json`);
-  const host = spawn(join(output,"host"),[framework,join(output,"sdk.js"),resolve("smoke/browser-artifacts/fixture.html"),resultPath],{stdio:["ignore","pipe","pipe"]});
+  const host = spawn(process.env.DEBUGBUNDLE_BROWSER_HOST ?? join(output,"host"),[framework,join(output,"sdk.js"),resolve("smoke/browser-artifacts/fixture.html"),resultPath],{stdio:["ignore","pipe","pipe"]});
   const hostExit = once(host,"exit");
   let stderr = "";
   host.stderr.on("data",chunk=>{stderr+=chunk;if(stderr.length>65536)stderr=stderr.slice(-65536);});

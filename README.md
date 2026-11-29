@@ -118,6 +118,10 @@ Use Docker-backed `make test`, `make typecheck`, `make lint`, `make test-feature
 and `make package`. The minimum supported Rust version is 1.89; CI includes that compiler and the complete native/platform matrix. Current and previous stable
 source lanes use Rust 1.100.0 and 1.99.1. No Rust installation on the host is required.
 
+Docker-backed commands reuse the Cargo registry cache and discard compiled output
+on exit. The fuzz build and offline execution share a temporary volume for that
+invocation. Package archives and qualification reports are written under `.tmp/`.
+
 ## Safety model
 
 Capture calls use bounded owned data and mandatory credential protection.

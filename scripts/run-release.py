@@ -32,7 +32,7 @@ def main():
                        "-v", f"{source}:/work", "-v", f"{artifact}:/selected/{artifact.name}:ro",
                        "-v", f"{script}:/release-candidate.sh:ro", "-w", "/work",
                        "-v", "debugbundle-rust-registry:/usr/local/cargo/registry",
-                       "-v", "debugbundle-rust-target:/target", "-e", "CARGO_TARGET_DIR=/target",
+                       "-v", "/target", "-e", "CARGO_TARGET_DIR=/target",
                        "-e", "CARGO_INCREMENTAL=0", "-e", "RELEASE_VERSION", "-e", "RELEASE_SOURCE_SHA",
                        "-e", "DEBUGBUNDLE_CANDIDATE_SHA256",
                        "-e", f"DEBUGBUNDLE_CANDIDATE_ARTIFACT=/selected/{artifact.name}"]

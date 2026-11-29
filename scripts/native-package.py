@@ -120,18 +120,22 @@ def main():
     output = root / ".tmp/native-package"
     if not args.prepare_only:
         output.mkdir(parents=True, exist_ok=True)
-    artifact = args.artifact
-    if artifact is None:
-        if args.prepare_only:
-            parser.error("--prepare-only requires --artifact")
-        metadata = json.loads(run(["cargo", "metadata", "--no-deps", "--locked", "--format-version", "1"], root, env))
-        package = next(package for package in metadata["packages"] if package["name"] == "debugbundle")
-        (output / "package.log").write_text(run(["cargo", "package", "--locked", "--allow-dirty"], root, env))
-        artifact = Path(metadata["target_directory"]) / "package" / f'debugbundle-{package["version"]}.crate'
-    artifact = artifact.resolve()
-    digest = verify_digest(artifact, args.expected_sha256)
-    with tempfile.TemporaryDirectory(prefix="debugbundle-native-package-") as directory:
+    with tempfile.TemporaryDirectory(prefix="debugbundle-native-package-", dir=scratch) as directory:
         directory = Path(directory)
+        target = str(directory / "target")
+        env.update(CARGO_TARGET_DIR=target, CARGO_BUILD_BUILD_DIR=target)
+        artifact = args.artifact
+        if artifact is None:
+            if args.prepare_only:
+                parser.error("--prepare-only requires --artifact")
+            metadata = json.loads(run(["cargo", "metadata", "--no-deps", "--locked", "--format-version", "1"], root, env))
+            package = next(package for package in metadata["packages"] if package["name"] == "debugbundle")
+            (output / "package.log").write_text(run(["cargo", "package", "--locked", "--allow-dirty"], root, env))
+            name = f'debugbundle-{package["version"]}.crate'
+            artifact = output / name
+            shutil.copyfile(Path(metadata["target_directory"]) / "package" / name, artifact)
+        artifact = artifact.resolve()
+        digest = verify_digest(artifact, args.expected_sha256)
         extracted = prepare(artifact, directory / "artifact")
         if args.prepare_only:
             print("Native artifact extraction/path/contents validation passed; no native Rust runtime claim")

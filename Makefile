@@ -1,7 +1,8 @@
 RUST_IMAGE ?= rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c
 CURRENT_RUST_IMAGE = rust:1.100.0-bookworm@sha256:ade39a710ef85f3506cffcfec3e8a24ba090badef1dff2fb798f71d878833fea
 # Keep old compiler incremental state out of cross-toolchain qualification.
-DOCKER_RUN = docker run --rm --init --ulimit core=0:0 -v "$(CURDIR):/work" -w /work -v debugbundle-rust-registry:/usr/local/cargo/registry -v debugbundle-rust-target:/target -e CARGO_TARGET_DIR=/target -e CARGO_INCREMENTAL=0
+DOCKER_RUN_BASE = docker run --rm --init --ulimit core=0:0 -v "$(CURDIR):/work" -w /work -v debugbundle-rust-registry:/usr/local/cargo/registry -e CARGO_TARGET_DIR=/target -e CARGO_INCREMENTAL=0
+DOCKER_RUN = $(DOCKER_RUN_BASE) -v /target
 CARGO = $(DOCKER_RUN) $(RUST_IMAGE) cargo
 CANDIDATE_ENV = -e DEBUGBUNDLE_CANDIDATE_ARTIFACT -e DEBUGBUNDLE_CANDIDATE_SHA256
 TOOLS_IMAGE = debugbundle-rust-tools:1.99.1
@@ -49,8 +50,8 @@ test-core:
 	$(CARGO) test --locked --no-default-features
 .PHONY: test-loggers
 test-loggers:
-	$(CARGO) test --locked --no-default-features --features log --test logging --test logging_install
-	$(CARGO) test --locked --no-default-features --features tracing --test logging
+	$(DOCKER_RUN) $(RUST_IMAGE) sh -ec 'cargo test --locked --no-default-features --features log --test logging --test logging_install && \
+		cargo test --locked --no-default-features --features tracing --test logging'
 test-contract:
 	$(CARGO) test --all-features --locked --test privacy --test evidence --test analytics_wire
 test-frameworks:
@@ -65,18 +66,17 @@ test-msrv:
 test-current:
 	$(MAKE) test RUST_IMAGE=$(CURRENT_RUST_IMAGE)
 test-features:
-	$(CARGO) check --locked --no-default-features
-	$(DOCKER_RUN) $(RUST_IMAGE) sh scripts/check-core-features.sh
-	$(CARGO) check --locked --no-default-features --features local
-	$(CARGO) check --locked --no-default-features --features tracing
-	$(CARGO) check --locked --no-default-features --features log
-	$(CARGO) check --locked --no-default-features --features tracing,log
-	$(CARGO) check --locked --no-default-features --features tower
-	$(CARGO) check --locked --features axum
-	$(CARGO) check --locked --features actix-web
+	$(DOCKER_RUN) $(RUST_IMAGE) sh -ec 'cargo check --locked --no-default-features && \
+		sh scripts/check-core-features.sh && \
+		cargo check --locked --no-default-features --features local && \
+		cargo check --locked --no-default-features --features tracing && \
+		cargo check --locked --no-default-features --features log && \
+		cargo check --locked --no-default-features --features tracing,log && \
+		cargo check --locked --no-default-features --features tower && \
+		cargo check --locked --features axum && \
+		cargo check --locked --features actix-web'
 package:
-	$(CARGO) package --locked --allow-dirty
-	$(DOCKER_RUN) $(RUST_IMAGE) sh scripts/check-package-consumers.sh export
+	$(DOCKER_RUN) $(RUST_IMAGE) sh -ec 'cargo package --locked --allow-dirty && sh scripts/check-package-consumers.sh export'
 	python3 scripts/native-package.py --prepare-only --artifact ".tmp/packages/debugbundle-$(PACKAGE_VERSION).crate"
 .PHONY: candidate smoke-package-lock smoke-package format-package-consumers compatibility-lock test-compatibility
 candidate:
@@ -190,8 +190,15 @@ browser-install:
 	$(BROWSER_NODE) node prepare.mjs
 browser-host: candidate
 	$(DOCKER_RUN) $(CANDIDATE_ENV) $(RUST_IMAGE) sh scripts/check-package-consumers.sh browser
-test-browser-relays: browser-install browser-host
-	docker run --rm --init --ulimit core=0:0 --network none --cpus=2 --memory=2g -v "$(CURDIR):/work:ro" -v "$(CURDIR)/.tmp/browser-qualification:/work/.tmp/browser-qualification" -w /work mcr.microsoft.com/playwright:v1.63.0-noble sh -lc 'set -- /ms-playwright/chromium-*/chrome-linux*/chrome; test "$$#" -eq 1 && CHROMIUM_PATH="$$1" node smoke/browser-artifacts/check.mjs'
+test-browser-relays: browser-install candidate
+	@set -eu; \
+	mkdir -p .tmp; \
+	host_dir=$$(mktemp -d .tmp/relay-host.XXXXXXXX); \
+	trap 'rm -f "$$host_dir/host"; rmdir "$$host_dir"' EXIT; \
+	trap 'exit 130' INT; \
+	trap 'exit 143' TERM; \
+	$(DOCKER_RUN) $(CANDIDATE_ENV) -e "DEBUGBUNDLE_BROWSER_HOST=/work/$$host_dir/host" $(RUST_IMAGE) sh scripts/check-package-consumers.sh browser; \
+	docker run --rm --init --ulimit core=0:0 --network none --cpus=2 --memory=2g -v "$(CURDIR):/work:ro" -v "$(CURDIR)/.tmp/browser-qualification:/work/.tmp/browser-qualification" -e "DEBUGBUNDLE_BROWSER_HOST=/work/$$host_dir/host" -w /work mcr.microsoft.com/playwright:v1.63.0-noble sh -lc 'set -- /ms-playwright/chromium-*/chrome-linux*/chrome; test "$$#" -eq 1 && CHROMIUM_PATH="$$1" node smoke/browser-artifacts/check.mjs'
 
 .PHONY: windows-toolchain windows-typecheck windows-lint
 windows-toolchain:
@@ -201,18 +208,35 @@ windows-typecheck: windows-toolchain
 windows-lint: windows-toolchain
 	$(DOCKER_RUN) -e CARGO_TARGET_DIR=/target/windows-check debugbundle-rust-windows-check:1.89 cargo clippy --all-targets --no-default-features --features local,testkit,tracing,log --target x86_64-pc-windows-gnu --locked -- -D warnings
 
-.PHONY: fuzz-toolchain fuzz-lock fuzz-format fuzz-info fuzz-build fuzz
+.PHONY: fuzz-toolchain fuzz-lock fuzz-format fuzz-info fuzz-dependencies fuzz-build fuzz
+FUZZ_IMAGE = debugbundle-rust-fuzz:2026-11-12-0.13.2
+FUZZ_BUILD = --cpus=2 --memory=3g -e CARGO_BUILD_JOBS=1 -e CARGO_TARGET_DIR=/target/fuzz $(FUZZ_IMAGE) sh scripts/check-fuzz.sh build
+FUZZ_RUN = --network none --cpus=2 --memory=2g -e CARGO_NET_OFFLINE=true -e CARGO_BUILD_JOBS=1 -e CARGO_TARGET_DIR=/target/fuzz $(FUZZ_IMAGE) sh scripts/check-fuzz.sh run
 fuzz-toolchain:
-	docker build -f Dockerfile.fuzz -t debugbundle-rust-fuzz:2026-11-12-0.13.2 .
+	docker build -f Dockerfile.fuzz -t $(FUZZ_IMAGE) .
 fuzz-lock:
 	$(CARGO) generate-lockfile --manifest-path fuzz/Cargo.toml
 fuzz-format: toolchain
 	$(DOCKER_RUN) $(TOOLS_IMAGE) cargo fmt --manifest-path fuzz/Cargo.toml
 fuzz-info: fuzz-toolchain
-	$(DOCKER_RUN) debugbundle-rust-fuzz:2026-11-12-0.13.2 cargo +nightly-2026-11-12 fuzz build --help
-fuzz-build: fuzz-toolchain
-	$(DOCKER_RUN) debugbundle-rust-fuzz:2026-11-12-0.13.2 cargo +nightly-2026-11-12 fetch --manifest-path fuzz/Cargo.toml --locked
-	$(DOCKER_RUN) --cpus=2 --memory=3g -e CARGO_BUILD_JOBS=1 -e CARGO_TARGET_DIR=/target/fuzz debugbundle-rust-fuzz:2026-11-12-0.13.2 sh scripts/check-fuzz.sh build
-fuzz: fuzz-build
-	python3 scripts/seed-fuzz.py
-	$(DOCKER_RUN) --network none --cpus=2 --memory=2g -e CARGO_NET_OFFLINE=true -e CARGO_BUILD_JOBS=1 -e CARGO_TARGET_DIR=/target/fuzz debugbundle-rust-fuzz:2026-11-12-0.13.2 sh scripts/check-fuzz.sh run
+	$(DOCKER_RUN) $(FUZZ_IMAGE) cargo +nightly-2026-11-12 fuzz build --help
+fuzz-dependencies: fuzz-toolchain
+	$(DOCKER_RUN) $(FUZZ_IMAGE) cargo +nightly-2026-11-12 fetch --manifest-path fuzz/Cargo.toml --locked
+fuzz-build: fuzz-dependencies
+	$(DOCKER_RUN) $(FUZZ_BUILD)
+
+# Keep the compiled fuzz targets for the offline execution container only.
+fuzz: fuzz-dependencies
+	@set -eu; \
+	target_volume=$$(docker volume create --label com.debugbundle.rust.temporary-target=true); \
+	cleanup() { \
+		status=$$?; \
+		if ! docker volume rm "$$target_volume" >/dev/null && [ "$$status" -eq 0 ]; then status=1; fi; \
+		exit "$$status"; \
+	}; \
+	trap cleanup EXIT; \
+	trap 'exit 130' INT; \
+	trap 'exit 143' TERM; \
+	$(DOCKER_RUN_BASE) -v "$$target_volume:/target" $(FUZZ_BUILD); \
+	python3 scripts/seed-fuzz.py; \
+	$(DOCKER_RUN_BASE) -v "$$target_volume:/target" $(FUZZ_RUN)

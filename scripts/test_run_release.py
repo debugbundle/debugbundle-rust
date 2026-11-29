@@ -35,6 +35,10 @@ class ReleaseRunnerTests(unittest.TestCase):
             self.assertIn("ownership failure", (receipts / "preflight.log").read_text())
             self.assertEqual(json.loads((receipts / "preflight.json").read_text())["exit_code"], 42)
             command = call.call_args[0][0]
+            self.assertIn("--rm", command)
+            self.assertIn("/target", command)
+            self.assertNotIn("debugbundle-rust-target:/target", command)
+            self.assertIn("debugbundle-rust-registry:/usr/local/cargo/registry", command)
             self.assertIn("/release-candidate.sh", command)
             self.assertTrue(any(value.endswith(":/release-candidate.sh:ro") for value in command))
             self.assertNotIn("CARGO_REGISTRY_TOKEN", command)

@@ -65,7 +65,12 @@ def main():
     # physical OS scratch root; never weaken the SDK's no-follow path boundary.
     scratch = str(Path(tempfile.gettempdir()).resolve())
     env.update(TMPDIR=scratch, TMP=scratch, TEMP=scratch)
-    subprocess.run(command, cwd=root, env=env, check=True, timeout=1800)
+    with tempfile.TemporaryDirectory(prefix="debugbundle-native-check-", dir=scratch) as directory:
+        env.update(CARGO_TARGET_DIR=directory, CARGO_BUILD_BUILD_DIR=directory)
+        if args.target == "coverage":
+            coverage_dir = str(Path(directory) / "llvm-cov-target")
+            env.update(CARGO_LLVM_COV_TARGET_DIR=coverage_dir, CARGO_LLVM_COV_BUILD_DIR=coverage_dir)
+        subprocess.run(command, cwd=root, env=env, check=True, timeout=1800)
     if args.target == "coverage":
         check_coverage(root, root / args.lcov, str(root))
 
