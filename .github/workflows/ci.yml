@@ -187,7 +187,9 @@ jobs:
       - name: All-feature compile and native runtime tests
         run: ${{ matrix.python }} scripts/native-check.py typecheck && ${{ matrix.python }} scripts/native-check.py ${{ matrix.target }}
       - name: Pin native coverage tools
-        run: rustup component add llvm-tools-preview && cargo install cargo-llvm-cov --version 0.9.1 --locked
+        # Cargo 1.100's v2 layout can omit fingerprint directories. The released
+        # 0.9.1 collector drops those test binaries; pin upstream's layout fix.
+        run: rustup component add llvm-tools-preview && cargo install cargo-llvm-cov --git https://github.com/taiki-e/cargo-llvm-cov --rev 461a4ace7a911d97b0003a86a527a40c93ca1d2e --locked
       - name: Native platform production-module executable-line coverage
         run: ${{ matrix.python }} scripts/native-check.py coverage
       - name: Native extracted-artifact full tests and framework applications

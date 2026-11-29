@@ -24,6 +24,17 @@ Each publish/dry-run gets a fresh target directory and checks Cargo 1.99's actua
 `package/tmp-crate` output; a cached `cargo package` archive cannot qualify it.
 Every new SDK source/artifact still requires its own complete native qualification.
 
+Native coverage uses Rust 1.100.0 and cargo-llvm-cov pinned to upstream revision
+`461a4ace7a911d97b0003a86a527a40c93ca1d2e`. Its
+[layout-detection fix](https://github.com/taiki-e/cargo-llvm-cov/commit/461a4ace7a911d97b0003a86a527a40c93ca1d2e)
+recognises Cargo 1.100 compilation output without relying on a sibling
+`fingerprint` directory. The released 0.9.1 collector produced an empty Windows
+LCOV report despite passing instrumented tests. Keep disposable build directories
+and the mandatory complete production-module inventory and 80% per-file gate;
+an empty report must continue to fail. The pinned Linux 1.99.1 coverage image is
+independent and retains its existing tool version. This tooling correction does
+not change or republish the installed SDK crate.
+
 The `crates-io` GitHub environment permits main recovery and version tags. In the
 owner-selected automated release configuration it has no per-release reviewer
 prompt, matching the other SDK distribution workflows. Only an authorised version
