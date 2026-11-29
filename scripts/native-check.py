@@ -69,7 +69,11 @@ def main():
         env.update(CARGO_TARGET_DIR=directory, CARGO_BUILD_BUILD_DIR=directory)
         if args.target == "coverage":
             coverage_dir = str(Path(directory) / "llvm-cov-target")
-            env.update(CARGO_LLVM_COV_TARGET_DIR=coverage_dir, CARGO_LLVM_COV_BUILD_DIR=coverage_dir)
+            # Use the pinned coverage tool's standard target layout for native
+            # object discovery. All outputs remain under this disposable root.
+            env["CARGO_LLVM_COV_TARGET_DIR"] = coverage_dir
+            env.pop("CARGO_BUILD_BUILD_DIR", None)
+            env.pop("CARGO_LLVM_COV_BUILD_DIR", None)
         subprocess.run(command, cwd=root, env=env, check=True, timeout=1800)
     if args.target == "coverage":
         check_coverage(root, root / args.lcov, str(root))

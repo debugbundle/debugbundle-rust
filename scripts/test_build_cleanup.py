@@ -111,6 +111,31 @@ class BuildCleanupTests(unittest.TestCase):
 
 
 class NativeCleanupTests(unittest.TestCase):
+    def test_native_coverage_keeps_the_standard_disposable_target_layout(self):
+        spec = importlib.util.spec_from_file_location("native_check", ROOT / "scripts/native-check.py")
+        native = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(native)
+        targets = []
+
+        def cargo(command, **kwargs):
+            self.assertEqual(command[:2], ["cargo", "llvm-cov"])
+            env = kwargs["env"]
+            self.assertFalse("CARGO_BUILD_BUILD_DIR" in env, "coverage requires the standard target layout")
+            self.assertFalse("CARGO_LLVM_COV_BUILD_DIR" in env, "coverage must not split instrumented output")
+            target = Path(env["CARGO_TARGET_DIR"])
+            coverage_target = Path(env["CARGO_LLVM_COV_TARGET_DIR"])
+            self.assertTrue(coverage_target.is_relative_to(target))
+            targets.append(target)
+            (target / "compiled-output").touch()
+
+        with patch("sys.argv", ["native-check.py", "coverage"]), \
+                patch.object(native.subprocess, "run", cargo), \
+                patch.object(native, "check_coverage") as gate:
+            native.main()
+            gate.assert_called_once()
+        self.assertEqual(len(targets), 1)
+        self.assertFalse(targets[0].exists())
+
     def test_native_target_directory_is_removed_after_failure(self):
         spec = importlib.util.spec_from_file_location("native_check", ROOT / "scripts/native-check.py")
         native = importlib.util.module_from_spec(spec)
