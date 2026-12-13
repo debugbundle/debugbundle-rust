@@ -1,6 +1,8 @@
 //! Safe, bounded runtime error reporting for Rust applications.
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 mod analytics_wire;
+mod security;
+pub use security::{security, security_framework, Security};
 #[cfg(any(feature = "tracing", feature = "log"))]
 pub mod logging;
 mod model;

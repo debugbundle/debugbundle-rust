@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-13
+
+- Add server-side security decisions with an identity-free mode. Redact security source secrets and reference keys in telemetry.
+
 ## [1.1.1] - 2026-11-25
 
 - Apply exact-key privacy to captured events and relayed browser evidence while preserving validated protocol fields.

@@ -6,6 +6,14 @@ fn shared_privacy_corpus_is_preserved_exactly() {
     let corpus: Value =
         serde_json::from_str(include_str!("fixtures/privacy-conformance.json")).unwrap();
     let privacy = Privacy::new(&[]).unwrap();
+    assert_eq!(
+        privacy.protect(&json!("source dbundle_sec_SYNTHETIC_SECRET")),
+        Some(json!("source [REDACTED]"))
+    );
+    assert_eq!(
+        privacy.protect(&json!({"referenceKey": "2".repeat(64), "text": format!("reference_key={}", "2".repeat(64))})),
+        Some(json!({"referenceKey": "[REDACTED]", "text": "reference_key=[REDACTED]"}))
+    );
     for case in corpus["cases"].as_array().unwrap() {
         assert_eq!(
             privacy.protect(&case["input"]),

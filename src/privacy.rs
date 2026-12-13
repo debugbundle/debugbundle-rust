@@ -14,6 +14,7 @@ const FIELDS: &[&str] = &[
     "access_token",
     "refresh_token",
     "private_key",
+    "reference_key",
     "passwd",
     "card_number",
     "cvv",
@@ -34,6 +35,7 @@ const FIELDS: &[&str] = &[
     "accessToken",
     "refreshToken",
     "privateKey",
+    "referenceKey",
     "clientSecret",
     "_debug_probe",
 ];
@@ -56,7 +58,7 @@ static PATTERNS: LazyLock<Option<Patterns>> = LazyLock::new(|| {
     Some(Patterns {
     header: Regex::new(r"(?i)\b(Authorization|Proxy-Authorization|Cookie|Set-Cookie)\s*:\s*[^\r\n]*").ok()?,
     bearer: Regex::new(r"(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/-]{6,}").ok()?,
-    token: Regex::new(r"\bdbundle_(?:proj|mem|probe|agent|invite|org_invite|org_transfer)_[A-Za-z0-9_-]+\b").ok()?,
+    token: Regex::new(r"\bdbundle_(?:proj|mem|sec|probe|agent|invite|org_invite|org_transfer)_[A-Za-z0-9_-]+\b").ok()?,
     pem: Regex::new(r"(?i)-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----").ok()?,
     pem_start: Regex::new(r"(?i)-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----").ok()?,
     url: Regex::new(r#"(?i)\bhttps?://[^\s<>"']+"#).ok()?,
