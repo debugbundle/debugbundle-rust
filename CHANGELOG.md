@@ -5,6 +5,7 @@
 ## [1.2.0] - 2026-12-13
 
 - Add server-side security decisions with an identity-free mode. Redact security source secrets and reference keys in telemetry.
+- Require serde_json 1.0.157 or later to include the upstream JSON validation fixes.
 
 ## [1.1.1] - 2026-11-25
 

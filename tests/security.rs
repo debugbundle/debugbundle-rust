@@ -22,6 +22,8 @@ fn private_decisions() {
         .contains("framework.decision"));
     assert!(framework_only.sign_in_failed(None).is_some());
     assert!(framework_only.sign_in_failed(Some("opaque-7")).is_none());
-    assert!(framework_only.access_denied("actor", "data_export").is_none());
+    assert!(framework_only
+        .access_denied("actor", "data_export")
+        .is_none());
     assert!(debugbundle::security(&"2".repeat(64), 0, "acme").is_none());
 }
