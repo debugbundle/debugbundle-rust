@@ -322,8 +322,8 @@ mod tests {
     fn test_client(transport: Arc<CaptureTransport>, propagate: bool) -> Client {
         let mut config = Config::new("synthetic", "tower-unit");
         config.transport = Some(transport);
-        config.batch_size = 1;
-        config.flush_interval = Duration::from_millis(10);
+        config.batch_size = 100;
+        config.flush_interval = Duration::from_secs(60);
         config.propagate_response_trace_header = propagate;
         Client::new(config)
     }
