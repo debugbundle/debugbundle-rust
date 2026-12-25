@@ -260,3 +260,105 @@ async fn nested_layers_typed_errors_and_extractor_rejection_preserve_native_resp
         1
     );
 }
+
+#[cfg(feature = "axum")]
+#[tokio::test]
+async fn response_trace_header_is_opt_in_unless_incoming_or_configured() {
+    use axum::{http::StatusCode, routing::get, Router};
+
+    // Default config: no incoming trace header -> response omits X-DebugBundle-Trace-Id.
+    let recorder = Arc::new(Recorder::default());
+    let client = Client::new(configured(recorder.clone()));
+    let app = Router::new()
+        .route("/ok", get(|| async { StatusCode::OK }))
+        .route("/fail", get(|| async { StatusCode::INTERNAL_SERVER_ERROR }))
+        .layer(debugbundle::axum::DebugBundleLayer::new(client.clone()));
+
+    let ok_response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/ok")
+                .header("authorization", "Bearer SYNTHETIC_SECRET")
+                .header("x-custom", "ok-header")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ok_response.status(), 200);
+    assert!(ok_response
+        .headers()
+        .get("x-debugbundle-trace-id")
+        .is_none());
+
+    // Incoming X-DebugBundle-Trace-Id is echoed back on the response by default.
+    let trace = "44444444-4444-4444-8444-444444444444";
+    let traced_response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/ok")
+                .header("X-DebugBundle-Trace-Id", trace)
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(traced_response.status(), 200);
+    assert_eq!(traced_response.headers()["x-debugbundle-trace-id"], trace);
+
+    // 500 response emits request_event with redacted headers while omitting response trace header.
+    let fail_response = app
+        .oneshot(
+            Request::builder()
+                .uri("/fail")
+                .header("authorization", "Bearer SYNTHETIC_SECRET")
+                .header("x-custom", "fail-header")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(fail_response.status(), 500);
+    assert!(fail_response
+        .headers()
+        .get("x-debugbundle-trace-id")
+        .is_none());
+    drop(fail_response);
+
+    assert!(client.flush_async(Duration::from_secs(2)).await.drained);
+    {
+        let events = recorder.events.lock().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["event_type"], "request_event");
+        assert_eq!(
+            events[0]["payload"]["headers"]["authorization"],
+            "[REDACTED]"
+        );
+        assert_eq!(events[0]["payload"]["headers"]["x-custom"], "fail-header");
+        assert!(events[0]["correlation"]["trace_id"].is_string());
+    }
+
+    // Opt-in propagate_response_trace_header: injects X-DebugBundle-Trace-Id even without incoming header.
+    let opt_in_recorder = Arc::new(Recorder::default());
+    let opt_in_client =
+        Client::new(configured(opt_in_recorder).with_propagate_response_trace_header(true));
+    let opt_in_app = Router::new()
+        .route("/ok", get(|| async { StatusCode::OK }))
+        .layer(debugbundle::axum::DebugBundleLayer::new(opt_in_client));
+    let opt_in_response = opt_in_app
+        .oneshot(
+            Request::builder()
+                .uri("/ok")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(opt_in_response.status(), 200);
+    let generated = opt_in_response.headers()["x-debugbundle-trace-id"]
+        .to_str()
+        .unwrap();
+    assert!(uuid::Uuid::parse_str(generated).is_ok());
+}

@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-25
+
+- Expand telemetry privacy redaction to cover acronym keys, database/broker connection strings, provider tokens, Slack/Discord webhook URLs, PEM private keys, SSNs, `_debug_probe` parameters, percent-encoded pairs, and padded JSON strings aligned with the shared privacy conformance corpus.
+- Add `Config::propagate_response_trace_header` (default `false`) so outgoing HTTP responses include `X-DebugBundle-Trace-Id` only when the incoming request carried one or when explicitly opted in, and materialize/protect request headers lazily on capture in Tower/Axum and Actix Web middleware.
+
 ## [1.2.0] - 2026-12-13
 
 - Add server-side security decisions with an identity-free mode. Redact security source secrets and reference keys in telemetry.

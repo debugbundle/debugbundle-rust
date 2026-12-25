@@ -1,15 +1,39 @@
 use super::Client;
 use crate::{
-    http_context::{HttpOptions, RequestData, RequestLifecycle},
+    http_context::{DeferredHeaders, HttpOptions, RequestData, RequestLifecycle},
     Context, OperationKind, OperationOptions, RequestSnapshot,
 };
 use serde_json::{json, Value};
-use std::sync::{
-    atomic::{AtomicU16, Ordering},
-    Arc,
-};
+use std::sync::{atomic::Ordering, Arc};
 
 impl Client {
+    pub(crate) fn http_eligible(&self, raw_path: &str, options: &HttpOptions) -> bool {
+        let Some(inner) = self.inner.as_ref() else {
+            return false;
+        };
+        if inner.stopped.load(Ordering::Acquire) || crate::runtime::internal() {
+            return false;
+        }
+        let path = if raw_path.len() > 16384 {
+            "/[withheld]"
+        } else {
+            raw_path.split(['?', '#']).next().unwrap_or("/")
+        };
+        let ingest = url::Url::parse(&inner.config.endpoint).ok();
+        !(path == "/debugbundle/browser"
+            || path == "/v1/sdk/config"
+            || ingest.as_ref().is_some_and(|url| url.path() == path)
+            || options
+                .excluded_paths
+                .iter()
+                .any(|excluded| excluded == path))
+    }
+    pub(crate) fn materialize_http_headers(&self, data: &RequestData) -> Value {
+        self.inner
+            .as_ref()
+            .map(|inner| data.materialize_headers(&inner.privacy))
+            .unwrap_or_else(|| json!({}))
+    }
     pub(crate) fn bind_http_trigger(
         &self,
         operation: &crate::OperationContext,
@@ -49,34 +73,26 @@ impl Client {
                     .is_some_and(|op| op.matches(&inner.operations))
         })
     }
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn begin_http(
         &self,
         mut snapshot: RequestSnapshot,
+        deferred_headers: DeferredHeaders,
+        header_bytes: usize,
         trace: Option<&str>,
+        has_incoming_trace: bool,
         request_id: Option<&str>,
         framework: &'static str,
         options: &HttpOptions,
     ) -> Option<RequestLifecycle> {
         let inner = self.inner.as_ref()?;
-        if inner.stopped.load(Ordering::Acquire) || crate::runtime::internal() {
+        if !self.http_eligible(&snapshot.path, options) {
             return None;
         }
         if snapshot.path.len() > 16384 {
             snapshot.path = "/[withheld]".into();
         }
         let path = snapshot.path.split(['?', '#']).next().unwrap_or("/");
-        // Relay and SDK-owned endpoints are transport, not application incidents.
-        let ingest = url::Url::parse(&inner.config.endpoint).ok();
-        if path == "/debugbundle/browser"
-            || path == "/v1/sdk/config"
-            || ingest.as_ref().is_some_and(|url| url.path() == path)
-            || options
-                .excluded_paths
-                .iter()
-                .any(|excluded| excluded == path)
-        {
-            return None;
-        }
         // Contention must not turn a native Context extractor into a rejection.
         // An unavailable snapshot uses the conservative initial policy.
         let (client_errors, all) = inner
@@ -112,25 +128,20 @@ impl Client {
             .route_template
             .filter(|route| route.len() <= 2048)
             .map(|route| inner.privacy.text(&route));
-        snapshot.headers = inner
-            .privacy
-            .protect(&snapshot.headers)
-            .filter(Value::is_object)
-            .filter(|value| crate::wire::canonical_size(value).is_some_and(|bytes| bytes <= 8192))
-            .unwrap_or_else(|| json!({}));
         snapshot.body = snapshot
             .body
             .as_ref()
             .and_then(|body| inner.privacy.protect(body))
             .filter(|body| crate::wire::canonical_size(body).is_some_and(|bytes| bytes <= 8192));
-        let data = Arc::new(RequestData {
+        let data = Arc::new(RequestData::new(
             snapshot,
             framework,
-            version: options.framework_version.clone(),
-            status: AtomicU16::new(0),
+            options.framework_version.clone(),
             all,
             client_errors,
-        });
+            deferred_headers,
+            header_bytes,
+        ));
         let mut context = Context::default();
         context.http = Some(data.clone());
         if let Some(id) = request_id {
@@ -152,8 +163,10 @@ impl Client {
             context,
             ..OperationOptions::default()
         });
+        let emit_response_trace =
+            inner.config.propagate_response_trace_header || has_incoming_trace;
         owner
             .is_active()
-            .then(|| RequestLifecycle::new(self.clone(), owner, data))
+            .then(|| RequestLifecycle::new(self.clone(), owner, data, emit_response_trace))
     }
 }

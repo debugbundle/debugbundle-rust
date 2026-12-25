@@ -1,10 +1,10 @@
 //! Shared owned HTTP metadata; native streams and native HTTP types stay in adapters.
-use crate::{Client, Context, Operation, RequestSnapshot};
-use serde_json::Value;
+use crate::{privacy::Privacy, Client, Context, Operation, RequestSnapshot};
+use serde_json::{json, Map, Value};
 use std::{
     sync::{
         atomic::{AtomicU16, Ordering},
-        Arc,
+        Arc, Mutex,
     },
     time::Instant,
 };
@@ -55,6 +55,24 @@ impl HttpOptions {
     }
 }
 
+/// Defers `serde_json::Map` allocation and header redaction until a request
+/// actually emits a `request_event` or a `backend_exception` captures context.
+#[derive(Debug, Default)]
+pub(crate) enum DeferredHeaders {
+    #[default]
+    Empty,
+    #[cfg(feature = "tower")]
+    Tower(Vec<(::http::HeaderName, ::http::HeaderValue)>),
+    #[cfg(feature = "actix-web")]
+    Actix(
+        Vec<(
+            ::actix_web::http::header::HeaderName,
+            ::actix_web::http::header::HeaderValue,
+        )>,
+    ),
+    Materialized(Value),
+}
+
 #[derive(Debug)]
 pub(crate) struct RequestData {
     pub snapshot: RequestSnapshot,
@@ -63,13 +81,35 @@ pub(crate) struct RequestData {
     pub status: AtomicU16,
     pub all: bool,
     pub client_errors: [bool; 100],
+    header_bytes: usize,
+    headers: Mutex<DeferredHeaders>,
 }
 impl RequestData {
+    pub(crate) fn new(
+        snapshot: RequestSnapshot,
+        framework: &'static str,
+        version: Option<String>,
+        all: bool,
+        client_errors: [bool; 100],
+        deferred_headers: DeferredHeaders,
+        header_bytes: usize,
+    ) -> Self {
+        Self {
+            snapshot,
+            framework,
+            version,
+            status: AtomicU16::new(0),
+            all,
+            client_errors,
+            header_bytes,
+            headers: Mutex::new(deferred_headers),
+        }
+    }
     pub fn retained_bytes(&self) -> usize {
         self.snapshot.method.len()
             + self.snapshot.path.len()
             + self.snapshot.route_template.as_ref().map_or(0, String::len)
-            + crate::wire::canonical_size(&self.snapshot.headers).unwrap_or(262144)
+            + self.header_bytes
             + self
                 .snapshot
                 .body
@@ -84,6 +124,62 @@ impl RequestData {
             || status >= 500
             || (400..500).contains(&status) && self.client_errors[usize::from(status - 400)]
     }
+    pub(crate) fn materialize_headers(&self, privacy: &Privacy) -> Value {
+        let Ok(mut slot) = self.headers.try_lock() else {
+            return json!({});
+        };
+        if let DeferredHeaders::Materialized(value) = &*slot {
+            return value.clone();
+        }
+        let raw = std::mem::take(&mut *slot);
+        let protected = match raw {
+            DeferredHeaders::Empty => json!({}),
+            DeferredHeaders::Materialized(value) => value,
+            #[cfg(feature = "tower")]
+            DeferredHeaders::Tower(entries) => {
+                let mut map = Map::new();
+                for (key, value) in entries {
+                    if let Ok(text) = value.to_str() {
+                        map.insert(key.as_str().into(), Value::String(text.into()));
+                    }
+                }
+                protect_header_map(privacy, Value::Object(map))
+            }
+            #[cfg(feature = "actix-web")]
+            DeferredHeaders::Actix(entries) => {
+                let mut map = Map::new();
+                for (key, value) in entries {
+                    if let Ok(text) = value.to_str() {
+                        map.insert(key.as_str().into(), Value::String(text.into()));
+                    }
+                }
+                protect_header_map(privacy, Value::Object(map))
+            }
+        };
+        *slot = DeferredHeaders::Materialized(protected.clone());
+        protected
+    }
+    pub(crate) fn clear_unmaterialized_headers(&self) {
+        if let Ok(mut slot) = self.headers.try_lock() {
+            if !matches!(*slot, DeferredHeaders::Materialized(_)) {
+                *slot = DeferredHeaders::Empty;
+            }
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn headers_materialized(&self) -> bool {
+        self.headers
+            .try_lock()
+            .is_ok_and(|slot| matches!(*slot, DeferredHeaders::Materialized(_)))
+    }
+}
+
+fn protect_header_map(privacy: &Privacy, raw: Value) -> Value {
+    privacy
+        .protect(&raw)
+        .filter(Value::is_object)
+        .filter(|value| crate::wire::canonical_size(value).is_some_and(|bytes| bytes <= 8192))
+        .unwrap_or_else(|| json!({}))
 }
 
 pub(crate) struct RequestLifecycle {
@@ -91,14 +187,26 @@ pub(crate) struct RequestLifecycle {
     pub owner: Operation,
     pub data: Arc<RequestData>,
     started: Instant,
+    emit_response_trace: bool,
+}
+impl Drop for RequestLifecycle {
+    fn drop(&mut self) {
+        self.data.clear_unmaterialized_headers();
+    }
 }
 impl RequestLifecycle {
-    pub(crate) fn new(client: Client, owner: Operation, data: Arc<RequestData>) -> Self {
+    pub(crate) fn new(
+        client: Client,
+        owner: Operation,
+        data: Arc<RequestData>,
+        emit_response_trace: bool,
+    ) -> Self {
         Self {
             client,
             owner,
             data,
             started: Instant::now(),
+            emit_response_trace,
         }
     }
     pub(crate) fn context(&self) -> Context {
@@ -110,6 +218,7 @@ impl RequestLifecycle {
             return;
         }
         let mut snapshot = self.data.snapshot.clone();
+        snapshot.headers = self.client.materialize_http_headers(&self.data);
         snapshot.status = status;
         snapshot.duration_ms = self.started.elapsed().as_secs_f64() * 1000.0;
         if let Some(route) = route.filter(|route| route.len() <= 2048) {
@@ -125,7 +234,10 @@ impl RequestLifecycle {
         snapshot.mark_unsafe();
         self.client.capture_exception(&snapshot, &self.context());
     }
-    pub(crate) fn trace(&self) -> Option<String> {
+    pub(crate) fn response_trace(&self) -> Option<String> {
+        if !self.emit_response_trace {
+            return None;
+        }
         self.context()
             .correlation
             .get("trace_id")

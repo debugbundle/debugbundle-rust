@@ -1,8 +1,8 @@
 //! Actix instrumentation keeps non-Send services, futures and streams on their executor.
 mod relay;
 use crate::{
-    http_context::RequestLifecycle, Client, Context, HttpOptions, RequestBodySnapshot,
-    RequestSnapshot,
+    http_context::{DeferredHeaders, RequestLifecycle},
+    Client, Context, HttpOptions, RequestBodySnapshot, RequestSnapshot,
 };
 use ::actix_web::{
     body::{BodySize, MessageBody},
@@ -73,49 +73,59 @@ where
             .extensions()
             .get::<Context>()
             .is_some_and(|context| self.middleware.client.same_http_client(context));
-        let lifecycle = if nested {
+        let raw_path = request
+            .uri()
+            .path_and_query()
+            .map_or("/", |path| path.as_str());
+        let lifecycle = if nested
+            || !self
+                .middleware
+                .client
+                .http_eligible(raw_path, &self.middleware.options)
+        {
             None
         } else {
-            let mut headers = serde_json::Map::new();
-            let mut bytes = 0;
+            let mut raw_headers = Vec::new();
+            let mut bytes = 0usize;
             for (key, value) in request.headers().iter().take(32) {
                 if key.as_str() == "x-debugbundle-probe-trigger" {
                     continue;
                 }
-                let Ok(value) = value.to_str() else {
+                let Ok(text) = value.to_str() else {
                     continue;
                 };
-                if key.as_str().len() > 128 || value.len() > 2048 {
+                if key.as_str().len() > 128 || text.len() > 2048 {
                     continue;
                 }
-                bytes += key.as_str().len() + value.len();
+                bytes += key.as_str().len() + text.len();
                 if bytes > 8192 {
                     break;
                 }
-                headers.insert(key.as_str().into(), serde_json::Value::String(value.into()));
+                raw_headers.push((key.clone(), value.clone()));
             }
+            let deferred_headers = if raw_headers.is_empty() {
+                DeferredHeaders::Empty
+            } else {
+                DeferredHeaders::Actix(raw_headers)
+            };
             let snapshot = RequestSnapshot {
                 method: request.method().as_str().into(),
-                path: crate::http_context::bounded_target(
-                    request
-                        .uri()
-                        .path_and_query()
-                        .map_or("/", |path| path.as_str()),
-                ),
+                path: crate::http_context::bounded_target(raw_path),
                 route_template: request.match_pattern(),
-                headers: serde_json::Value::Object(headers),
                 body: request
                     .extensions()
                     .get::<RequestBodySnapshot>()
                     .map(|snapshot| snapshot.0.clone()),
                 ..RequestSnapshot::default()
             };
+            let incoming_trace = request.headers().get("x-debugbundle-trace-id");
+            let has_incoming_trace = incoming_trace.is_some();
             self.middleware.client.begin_http(
                 snapshot,
-                request
-                    .headers()
-                    .get("x-debugbundle-trace-id")
-                    .and_then(|value| value.to_str().ok()),
+                deferred_headers,
+                bytes,
+                incoming_trace.and_then(|value| value.to_str().ok()),
+                has_incoming_trace,
                 request
                     .headers()
                     .get("x-request-id")
@@ -161,7 +171,7 @@ where
                             response.status().as_u16(),
                             response.request().match_pattern().as_deref(),
                         );
-                        if let Some(value) = scope.trace().and_then(|trace| {
+                        if let Some(value) = scope.response_trace().and_then(|trace| {
                             ::actix_web::http::header::HeaderValue::from_str(&trace).ok()
                         }) {
                             response.headers_mut().insert(

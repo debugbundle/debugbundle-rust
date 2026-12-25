@@ -223,7 +223,9 @@ pub(super) fn exception(
     #[cfg(any(feature = "tower", feature = "actix-web"))]
     if let Some(request) = &context.http {
         let (path, query) = request_path(inner, &request.snapshot.path);
-        payload["request"] = json!({"method":request.snapshot.method,"path":path,"query":query,"headers":request.snapshot.headers});
+        let headers = request.materialize_headers(&inner.privacy);
+        payload["request"] =
+            json!({"method":request.snapshot.method,"path":path,"query":query,"headers":headers});
         if let Some(body) = &request.snapshot.body {
             payload["request"]["body"] = body.clone();
         }

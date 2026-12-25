@@ -312,8 +312,11 @@ matching text or a nearby timestamp never causes suppression. Actix delegates
 Display/Debug only when the application/framework requests native error formatting,
 not to build SDK telemetry. Hooks/sampling retain the documented pairing limits.
 
-Middleware preserves a valid UUIDv4 `X-DebugBundle-Trace-Id` or generates a new one,
-exposes it through context and adds it to the response. Operation IDs remain
+Middleware preserves a valid UUIDv4 `X-DebugBundle-Trace-Id` or generates a new one
+and exposes it through context. Outgoing HTTP responses include `X-DebugBundle-Trace-Id`
+only when the incoming request carried that header or `Config::propagate_response_trace_header`
+is opted in (`false` by default). Request header maps are materialized and protected
+lazily only when a request event or exception is captured. Operation IDs remain
 separate. Set `Config::trace_propagation_targets` to explicit HTTP(S) origins, then
 call `client.trace_header_for(destination, &context)`. Only a configured exact
 origin receives a value; subdomain lookalikes, credential-bearing URLs and the

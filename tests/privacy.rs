@@ -312,3 +312,90 @@ fn protocol_preservation_shields_closed_structures_and_fails_closed_on_invalid_s
     expanding["payload"] = json!({"version": 1, "kind": "unknown_kind"});
     assert!(wire::protect_event(&broad, &expanding).is_none());
 }
+
+#[test]
+fn connection_strings_provider_tokens_pem_ssn_debug_probe_and_percent_handling_are_redacted() {
+    let privacy = Privacy::new(&[]).unwrap();
+    let jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyXzEyMyJ9.signature_abcdef12345";
+    let ghp = format!("ghp_{}", "A".repeat(36));
+    let gh_pat = format!("github_pat_{}", "a".repeat(24));
+    let aws = concat!("AKIA", "IOSFODNN7EXAMPLE");
+    let stripe = concat!("sk_live_", "51AbCdEfGhIjKlMnOpQrStUv");
+    let slack = concat!("xoxb-", "1234567890-abcdefghij");
+    let slack_app = concat!("xoxp-", "1234567890-abcdefghij");
+    let slack_hook = concat!(
+        "https://hooks.slack.com/services/",
+        "T00000000/",
+        "B00000000/",
+        "XXXXXXXXXXXXXXXXXXXXXXXX"
+    );
+    let openai = format!("sk-proj-{}", "x".repeat(24));
+    let google = format!("AIza{}", "B".repeat(35));
+    let whsec = format!("dbundle_whsec_{}", "c".repeat(32));
+    let asec = format!("dbundle_asec_{}", "d".repeat(32));
+
+    let input = json!({
+        "DBPassword": "SYNTHETIC_SECRET",
+        "JWTToken": "SYNTHETIC_SECRET",
+        "HTTPAuthorization": "SYNTHETIC_SECRET",
+        "SSLPrivateKey": "SYNTHETIC_SECRET",
+        "SSNNumber": "SYNTHETIC_SECRET",
+        "OTPCode": "123456",
+        "CVVCode": "999",
+        "PINCode": "0000",
+        "_debug_probe": "SYNTHETIC_PROBE",
+        "postgres": "postgres://admin:SYNTHETIC_SECRET@db.internal:5432/app?sslmode=require",
+        "redis": "redis://:SYNTHETIC_SECRET@cache.internal:6379/0",
+        "mongo": "mongodb://root:SYNTHETIC_SECRET@mongo.internal:27017/prod",
+        "mongo_srv": "mongodb+srv://root:SYNTHETIC_SECRET@cluster0.example.mongodb.net/prod",
+        "mysql": "mysql://app:SYNTHETIC_SECRET@mysql.internal:3306/app",
+        "amqp": "amqp://guest:SYNTHETIC_SECRET@broker.internal:5672/vhost",
+        "probe_url": "https://example.test/checkout?_debug_probe=SYNTHETIC_PROBE&ok=1",
+        "slack_hook": slack_hook,
+        "discord_hook": "https://discord.com/api/webhooks/1234567890/super_secret_token_xyz",
+        "tokens": format!("user_password=SYNTHETIC_SECRET _debug_probe=SYNTHETIC_PROBE {whsec} {asec} {aws} {ghp} {gh_pat} {slack} {slack_app} {stripe} {openai} {google} {jwt}"),
+        "rsa_pem": "-----BEGIN RSA PRIVATE KEY-----\nSYNTHETIC_SECRET\n-----END RSA PRIVATE KEY-----",
+        "enc_pem": "-----BEGIN ENCRYPTED PRIVATE KEY-----\nSYNTHETIC_SECRET\n-----END ENCRYPTED PRIVATE KEY-----",
+        "customer_note": "Customer 123-45-6789 valid, invalid 000-45-6789 666-45-6789 900-45-6789 123-00-6789 123-45-0000 date 2026-12-25",
+        "percent_mixed": "token%3Dabc 100% done api_key%3Dmysecret123",
+        "percent_malformed": "token%3D%ZZbad 50% remaining",
+        "percent_benign": "100% complete",
+        "padded_json": "  {\"user_password\": \"SYNTHETIC_SECRET\", \"route\": \"/checkout\"}",
+        "basic_short": "Basic YTpi and Basic dXNlcjpwYXNz=="
+    });
+
+    let protected = privacy.protect(&input).unwrap();
+    assert_eq!(
+        protected,
+        json!({
+            "DBPassword": "[REDACTED]",
+            "JWTToken": "[REDACTED]",
+            "HTTPAuthorization": "[REDACTED]",
+            "SSLPrivateKey": "[REDACTED]",
+            "SSNNumber": "[REDACTED]",
+            "OTPCode": "[REDACTED]",
+            "CVVCode": "[REDACTED]",
+            "PINCode": "[REDACTED]",
+            "_debug_probe": "[REDACTED]",
+            "postgres": "postgres://REDACTED@db.internal:5432/app?sslmode=require",
+            "redis": "redis://REDACTED@cache.internal:6379/0",
+            "mongo": "mongodb://REDACTED@mongo.internal:27017/prod",
+            "mongo_srv": "mongodb+srv://REDACTED@cluster0.example.mongodb.net/prod",
+            "mysql": "mysql://REDACTED@mysql.internal:3306/app",
+            "amqp": "amqp://REDACTED@broker.internal:5672/vhost",
+            "probe_url": "https://example.test/checkout?_debug_probe=%5BREDACTED%5D&ok=1",
+            "slack_hook": "https://hooks.slack.com/services/[REDACTED]",
+            "discord_hook": "https://discord.com/api/webhooks/1234567890/[REDACTED]",
+            "tokens": "user_password=[REDACTED] _debug_probe=[REDACTED] [REDACTED] [REDACTED] [REDACTED] [REDACTED] [REDACTED] [REDACTED] [REDACTED] [REDACTED] [REDACTED] [REDACTED] [REDACTED]",
+            "rsa_pem": "[REDACTED]",
+            "enc_pem": "[REDACTED]",
+            "customer_note": "Customer [REDACTED] valid, invalid 000-45-6789 666-45-6789 900-45-6789 123-00-6789 123-45-0000 date 2026-12-25",
+            "percent_mixed": "token=[REDACTED] 100% done api_key=[REDACTED]",
+            "percent_malformed": "token=[REDACTED] 50% remaining",
+            "percent_benign": "100% complete",
+            "padded_json": "{\"route\":\"/checkout\",\"user_password\":\"[REDACTED]\"}",
+            "basic_short": "Basic [REDACTED] and Basic [REDACTED]"
+        })
+    );
+    assert_eq!(privacy.protect(&protected), Some(protected));
+}

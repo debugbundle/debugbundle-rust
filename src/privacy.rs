@@ -16,16 +16,45 @@ const FIELDS: &[&str] = &[
     "private_key",
     "reference_key",
     "passwd",
+    "passphrase",
+    "pwd",
+    "credential",
+    "credentials",
+    "basic_auth",
+    "jwt",
+    "csrf",
+    "xsrf",
+    "signing_key",
+    "encryption_key",
+    "master_key",
+    "ssh_key",
+    "pem",
+    "keystore",
+    "keychain",
+    "recovery_code",
+    "backup_code",
     "card_number",
     "cvv",
     "cvc",
     "pin",
     "expiry",
     "phone",
+    "telephone",
     "bearer",
     "session_id",
     "otp",
     "verification_code",
+    "iban",
+    "routing_number",
+    "account_number",
+    "bank_account",
+    "passport",
+    "drivers_license",
+    "connection_string",
+    "database_url",
+    "dsn",
+    "redis_url",
+    "mongo_uri",
     "authorization",
     "cookie",
     "ssn",
@@ -44,37 +73,61 @@ struct Patterns {
     header: Regex,
     bearer: Regex,
     token: Regex,
+    provider_tokens: Vec<Regex>,
+    ssn: Regex,
     pem: Regex,
     pem_start: Regex,
     url: Regex,
+    slack_webhook_path: Regex,
+    discord_webhook_path: Regex,
     card: Regex,
     malformed: Regex,
-    escaped: Regex,
+    percent_assignment: Regex,
+    generic_assignment: Regex,
+    acronym_camel: Regex,
     camel: Regex,
     separators: Regex,
     value: Regex,
 }
 static PATTERNS: LazyLock<Option<Patterns>> = LazyLock::new(|| {
     Some(Patterns {
-    header: Regex::new(r"(?i)\b(Authorization|Proxy-Authorization|Cookie|Set-Cookie)\s*:\s*[^\r\n]*").ok()?,
-    bearer: Regex::new(r"(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/-]{6,}").ok()?,
-    token: Regex::new(r"\bdbundle_(?:proj|mem|sec|probe|agent|invite|org_invite|org_transfer)_[A-Za-z0-9_-]+\b").ok()?,
-    pem: Regex::new(r"(?i)-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----").ok()?,
-    pem_start: Regex::new(r"(?i)-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----").ok()?,
-    url: Regex::new(r#"(?i)\bhttps?://[^\s<>"']+"#).ok()?,
-    card: Regex::new(r"(?:[0-9][ -]?){12,18}[0-9]").ok()?,
-    malformed: Regex::new(r#"(?i)(?:password|token|secret|authorization|cookie)["']?\s*[:=]"#).ok()?,
-    escaped: Regex::new(r"(?i)(?:password|token|secret|authorization|cookie)%3[ad]").ok()?,
-    camel: Regex::new(r"([a-z0-9])([A-Z])").ok()?,
-    separators: Regex::new(r"[^a-z0-9]+").ok()?,
-    value: Regex::new(r#"\A(?:"[^"]*"|'[^']*'|[^\s&,;]+)"#).ok()?,
-})
+        header: Regex::new(r"(?i)\b(Authorization|Proxy-Authorization|Cookie|Set-Cookie)\s*:\s*[^\r\n]*").ok()?,
+        bearer: Regex::new(r"(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/-]{4,}={0,2}").ok()?,
+        token: Regex::new(r"\bdbundle_(?:proj|mem|sec|probe|agent|invite|org_invite|org_transfer|whsec|asec)_[A-Za-z0-9_-]+\b").ok()?,
+        provider_tokens: vec![
+            Regex::new(r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b").ok()?,
+            Regex::new(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b").ok()?,
+            Regex::new(r"\b(?:(?:sk|rk)_(?:live|test)_[0-9A-Za-z]{16,}|whsec_[0-9A-Za-z]{16,})\b").ok()?,
+            Regex::new(r"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})\b").ok()?,
+            Regex::new(r"\bsk-(?:proj-|ant-)[A-Za-z0-9_-]{20,}\b").ok()?,
+            Regex::new(r"\bAIza[0-9A-Za-z_-]{35}\b").ok()?,
+            Regex::new(r"\bxox[bpears]-[0-9A-Za-z-]{10,}\b").ok()?,
+            Regex::new(r"\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}\b").ok()?,
+            Regex::new(r"\bsbp_[a-f0-9]{40}\b").ok()?,
+            Regex::new(r"\bre_[A-Za-z0-9_]{20,}\b").ok()?,
+            Regex::new(r"\b(?:npm_[A-Za-z0-9]{36}|pypi-[A-Za-z0-9_-]{20,})\b").ok()?,
+        ],
+        ssn: Regex::new(r"\d{3}-\d{2}-\d{4}").ok()?,
+        pem: Regex::new(r"(?i)-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY(?: BLOCK)?-----[\s\S]*?-----END (?:RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY(?: BLOCK)?-----").ok()?,
+        pem_start: Regex::new(r"(?i)-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY(?: BLOCK)?-----").ok()?,
+        url: Regex::new(r#"(?i)\b(?:https?|postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|s?ftp|wss?)://[^\s<>"']+"#).ok()?,
+        slack_webhook_path: Regex::new(r"(?i)^/services/[^/]+").ok()?,
+        discord_webhook_path: Regex::new(r"(?i)^(/api(?:/v\d+)?/webhooks/\d+/)[^/]+").ok()?,
+        card: Regex::new(r"(?:[0-9][ -]?){12,18}[0-9]").ok()?,
+        malformed: Regex::new(r#"(?i)(?:password|token|secret|authorization|cookie|api_key|apikey)["']?\s*[:=]"#).ok()?,
+        percent_assignment: Regex::new(r"([A-Za-z0-9_.-]{1,128})%3([adAD])((?:%[0-9A-Fa-f]{2}|[^\s&,;])+)").ok()?,
+        generic_assignment: Regex::new(r#"([A-Za-z0-9_.-]{1,128})(["']?\s*[:=]\s*)("(?:\\.|[^"])*"|'(?:\\.|[^'])*'|[^\s&,;]+)"#).ok()?,
+        acronym_camel: Regex::new(r"([A-Z]+)([A-Z][a-z])").ok()?,
+        camel: Regex::new(r"([a-z0-9])([A-Z])").ok()?,
+        separators: Regex::new(r"[^a-z0-9]+").ok()?,
+        value: Regex::new(r#"\A(?:"(?:\\.|[^"])*"|'(?:\\.|[^'])*'|[^\s&,;]+)"#).ok()?,
+    })
 });
 
 #[derive(Clone)]
 pub struct Privacy {
     fields: HashSet<String>,
-    assignment: Regex,
+    custom_broad_assignment: Option<Regex>,
     exact_fields: HashSet<String>,
     exact_assignment: Option<Regex>,
 }
@@ -94,21 +147,27 @@ impl Privacy {
             return None;
         }
         PATTERNS.as_ref()?;
-        let labels: Vec<_> = FIELDS
+        let fields = FIELDS
             .iter()
-            .map(|s| (*s).to_owned())
-            .chain(additional.iter().cloned())
+            .map(|s| canonical_key(s))
+            .chain(additional.iter().map(|s| canonical_key(s)))
             .collect();
-        let fields = labels.iter().map(|s| canonical_key(s)).collect();
-        let names = labels
+        let special_broad: Vec<_> = additional
             .iter()
+            .filter(|s| !s.bytes().all(assignment_key_byte))
             .map(|s| regex::escape(s))
-            .collect::<Vec<_>>()
-            .join("|");
-        let assignment = Regex::new(&format!(
-            r#"(?i)\b({names})\b(["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s&,;]+)"#
-        ))
-        .ok()?;
+            .collect();
+        let custom_broad_assignment = if special_broad.is_empty() {
+            None
+        } else {
+            let names = special_broad.join("|");
+            Some(
+                Regex::new(&format!(
+                    r#"(?i)({names})(["']?\s*[:=]\s*)(?:"(?:\\.|[^"])*"|'(?:\\.|[^'])*'|[^\s&,;]+)"#
+                ))
+                .ok()?,
+            )
+        };
         let mut exact_fields = HashSet::new();
         let mut exact_labels = Vec::new();
         for item in exact {
@@ -130,7 +189,7 @@ impl Privacy {
         };
         Some(Self {
             fields,
-            assignment,
+            custom_broad_assignment,
             exact_fields,
             exact_assignment,
         })
@@ -218,8 +277,16 @@ impl Privacy {
         let Some(p) = PATTERNS.as_ref() else {
             return true;
         };
-        let expanded = p.camel.replace_all(key.trim(), "${1}_${2}").to_lowercase();
-        let parts: Vec<_> = p.separators.split(&expanded).collect();
+        let acronym_split = p.acronym_camel.replace_all(key.trim(), "${1}_${2}");
+        let expanded = p
+            .camel
+            .replace_all(&acronym_split, "${1}_${2}")
+            .to_lowercase();
+        let parts: Vec<_> = p
+            .separators
+            .split(&expanded)
+            .filter(|s| !s.is_empty())
+            .collect();
         for start in 0..parts.len() {
             let mut joined = String::new();
             for part in &parts[start..] {
@@ -257,9 +324,10 @@ impl Privacy {
                     return Some(Value::String(REDACTED.into()));
                 }
                 budget.charge(s.len())?;
-                if structured && (s.starts_with('{') || s.starts_with('[')) {
+                let trimmed = s.trim_start();
+                if structured && (trimmed.starts_with('{') || trimmed.starts_with('[')) {
                     if let Ok(nested @ (Value::Object(_) | Value::Array(_))) =
-                        serde_json::from_str::<Value>(s)
+                        serde_json::from_str::<Value>(trimmed)
                     {
                         let cleaned = self.visit(&nested, depth + 1, false, budget)?;
                         return Some(Value::String(serde_json::to_string(&cleaned).ok()?));
@@ -267,8 +335,8 @@ impl Privacy {
                 }
                 let output = self.scrub(s, true)?;
                 if output == *s
-                    && (s.starts_with('{') || s.starts_with('['))
-                    && PATTERNS.as_ref()?.malformed.is_match(s)
+                    && (trimmed.starts_with('{') || trimmed.starts_with('['))
+                    && PATTERNS.as_ref()?.malformed.is_match(trimmed)
                 {
                     return Some(Value::String(REDACTED.into()));
                 }
@@ -319,25 +387,74 @@ impl Privacy {
         if p.pem_start.is_match(input) && !p.pem.is_match(input) {
             return Some(REDACTED.into());
         }
-        let mut output = if p.escaped.is_match(input) {
-            strict_decode(input, false)?
-        } else {
-            input.to_owned()
-        };
+        // Targeted decoding of percent-encoded sensitive assignments without failing on
+        // benign `%` sequences (for example `100% done`).
+        let mut output = self.scrub_percent_assignments(input, &p.percent_assignment);
+        // Scrub URLs and database/broker connection strings before generic assignments so
+        // `scheme://user:secret@host` retains host/port context and `%5BREDACTED%5D` queries.
+        if scan_urls {
+            output = p
+                .url
+                .replace_all(&output, |cap: &Captures<'_>| {
+                    let candidate = cap[0].trim_end_matches([')', '.', ',', ';']);
+                    let suffix = &cap[0][candidate.len()..];
+                    format!(
+                        "{}{suffix}",
+                        self.scrub_url(candidate, p)
+                            .unwrap_or_else(|| REDACTED.into())
+                    )
+                })
+                .into_owned();
+        }
         output = p.pem.replace_all(&output, REDACTED).into_owned();
         output = p
             .header
             .replace_all(&output, "${1}: [REDACTED]")
             .into_owned();
+        let before_bearer = output.clone();
         output = p
             .bearer
-            .replace_all(&output, "${1} [REDACTED]")
+            .replace_all(&before_bearer, |cap: &Captures<'_>| {
+                let (Some(found), Some(scheme)) = (cap.get(0), cap.get(1)) else {
+                    return String::new();
+                };
+                let after = before_bearer[found.end()..].bytes().next();
+                if after.is_some_and(bearer_token_byte) {
+                    found.as_str().to_owned()
+                } else {
+                    format!("{} {REDACTED}", scheme.as_str())
+                }
+            })
             .into_owned();
         output = p.token.replace_all(&output, REDACTED).into_owned();
-        output = self
-            .assignment
-            .replace_all(&output, "${1}${2}[REDACTED]")
+        for pattern in &p.provider_tokens {
+            output = pattern.replace_all(&output, REDACTED).into_owned();
+        }
+        let before_ssn = output.clone();
+        output = p
+            .ssn
+            .replace_all(&before_ssn, |cap: &Captures<'_>| {
+                let Some(found) = cap.get(0) else {
+                    return String::new();
+                };
+                let before = before_ssn[..found.start()].bytes().next_back();
+                let after = before_ssn[found.end()..].bytes().next();
+                if before.is_some_and(identifier)
+                    || after.is_some_and(identifier)
+                    || !valid_ssn(found.as_str())
+                {
+                    found.as_str().to_owned()
+                } else {
+                    REDACTED.into()
+                }
+            })
             .into_owned();
+        output = self.scrub_generic_assignments(&output, &p.generic_assignment);
+        if let Some(custom_broad) = self.custom_broad_assignment.as_ref() {
+            output = custom_broad
+                .replace_all(&output, "${1}${2}[REDACTED]")
+                .into_owned();
+        }
         output = self.scrub_exact_assignments(&output, &p.value);
         let original = output.clone();
         output = p
@@ -358,20 +475,70 @@ impl Privacy {
                 }
             })
             .into_owned();
-        if scan_urls {
-            output = p
-                .url
-                .replace_all(&output, |cap: &Captures<'_>| {
-                    let candidate = cap[0].trim_end_matches([')', '.', ',', ';']);
-                    let suffix = &cap[0][candidate.len()..];
-                    format!(
-                        "{}{suffix}",
-                        self.scrub_url(candidate).unwrap_or_else(|| REDACTED.into())
-                    )
-                })
-                .into_owned();
-        }
         Some(output)
+    }
+
+    fn scrub_percent_assignments(&self, input: &str, pattern: &Regex) -> String {
+        let mut output = String::with_capacity(input.len());
+        let mut cursor = 0;
+        let mut copied = 0;
+        while let Some(cap) = pattern.captures_at(input, cursor) {
+            let (Some(full), Some(lhs), Some(sep_hex)) = (cap.get(0), cap.get(1), cap.get(2))
+            else {
+                break;
+            };
+            let before = input[..full.start()].bytes().next_back();
+            if !before.is_some_and(assignment_key_byte) && self.sensitive_key(lhs.as_str()) {
+                let sep = if sep_hex.as_str().eq_ignore_ascii_case("a") {
+                    ':'
+                } else {
+                    '='
+                };
+                output.push_str(&input[copied..full.start()]);
+                output.push_str(lhs.as_str());
+                output.push(sep);
+                output.push_str(REDACTED);
+                copied = full.end();
+                cursor = full.end();
+                continue;
+            }
+            cursor = sep_hex.end();
+        }
+        output.push_str(&input[copied..]);
+        output
+    }
+
+    fn scrub_generic_assignments(&self, input: &str, pattern: &Regex) -> String {
+        let mut output = String::with_capacity(input.len());
+        let mut cursor = 0;
+        let mut copied = 0;
+        while let Some(cap) = pattern.captures_at(input, cursor) {
+            let (Some(full), Some(lhs), Some(sep), Some(raw_val)) =
+                (cap.get(0), cap.get(1), cap.get(2), cap.get(3))
+            else {
+                break;
+            };
+            let before = input[..full.start()].bytes().next_back();
+            if !before.is_some_and(assignment_key_byte)
+                && !already_redacted(raw_val.as_str())
+                && self.sensitive_key(lhs.as_str())
+            {
+                output.push_str(&input[copied..full.start()]);
+                output.push_str(lhs.as_str());
+                output.push_str(sep.as_str());
+                output.push_str(REDACTED);
+                copied = full.end();
+                cursor = full.end();
+                continue;
+            }
+            cursor = if already_redacted(raw_val.as_str()) {
+                full.end()
+            } else {
+                sep.end()
+            };
+        }
+        output.push_str(&input[copied..]);
+        output
     }
 
     fn scrub_exact_assignments(&self, input: &str, value_pattern: &Regex) -> String {
@@ -392,13 +559,15 @@ impl Privacy {
                 .contains(&key.as_str().to_ascii_lowercase());
             if valid_key && !before.is_some_and(identifier) && !after.is_some_and(identifier) {
                 if let Some(value) = value_pattern.find(&input[sep.end()..]) {
-                    output.push_str(&input[copied..full.start()]);
-                    output.push_str(key.as_str());
-                    output.push_str(sep.as_str());
-                    output.push_str(REDACTED);
-                    copied = sep.end() + value.end();
-                    cursor = copied;
-                    continue;
+                    if !already_redacted(value.as_str()) {
+                        output.push_str(&input[copied..full.start()]);
+                        output.push_str(key.as_str());
+                        output.push_str(sep.as_str());
+                        output.push_str(REDACTED);
+                        copied = sep.end() + value.end();
+                        cursor = copied;
+                        continue;
+                    }
                 }
             }
             let step = input[full.start()..]
@@ -411,12 +580,29 @@ impl Privacy {
         output
     }
 
-    fn scrub_url(&self, input: &str) -> Option<String> {
+    fn scrub_url(&self, input: &str, p: &Patterns) -> Option<String> {
         let mut parsed = url::Url::parse(input).ok()?;
         parsed.host_str()?;
         if !parsed.username().is_empty() || parsed.password().is_some() {
             parsed.set_username("REDACTED").ok()?;
             parsed.set_password(None).ok()?;
+        }
+        if let Some(host) = parsed.host_str() {
+            let lower_host = host.to_ascii_lowercase();
+            let current_path = parsed.path().to_owned();
+            if lower_host == "hooks.slack.com" && p.slack_webhook_path.is_match(&current_path) {
+                parsed.set_path("/services/[REDACTED]");
+            } else if (lower_host == "discord.com"
+                || lower_host == "discordapp.com"
+                || lower_host.ends_with(".discord.com"))
+                && p.discord_webhook_path.is_match(&current_path)
+            {
+                let next_path = p
+                    .discord_webhook_path
+                    .replace(&current_path, "${1}[REDACTED]")
+                    .into_owned();
+                parsed.set_path(&next_path);
+            }
         }
         let mut pairs = Vec::new();
         if let Some(query) = parsed.query() {
@@ -460,6 +646,25 @@ fn canonical_key(s: &str) -> String {
 }
 fn identifier(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_' || b == b'-'
+}
+fn assignment_key_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-')
+}
+fn bearer_token_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b"._~+/-=".contains(&b)
+}
+fn already_redacted(val: &str) -> bool {
+    val == REDACTED || val == "\"[REDACTED]\"" || val == "'[REDACTED]'" || val == "%5BREDACTED%5D"
+}
+fn valid_ssn(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    if bytes.len() != 11 {
+        return false;
+    }
+    let area = &s[0..3];
+    let group = &s[4..6];
+    let serial = &s[7..11];
+    area != "000" && area != "666" && !area.starts_with('9') && group != "00" && serial != "0000"
 }
 fn strict_decode(s: &str, plus: bool) -> Option<String> {
     for (i, b) in s.bytes().enumerate() {

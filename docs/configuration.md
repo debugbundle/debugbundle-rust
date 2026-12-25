@@ -39,6 +39,7 @@ for applications that want to check bootstrap configuration explicitly.
 | `probe_flush_on_error` | `true` | Attach recent probes to an admitted exception when diagnostics are permitted. Clear only after successful retention. |
 | `probes_poll_interval` | 60 seconds | 15–300 seconds. Server tier/directives control whether and how often automatic polling runs. Free/disabled discovery stops polling. |
 | `trace_propagation_targets` | empty | At most 64 exact HTTP(S) origins. No credentials, paths, query or fragment. `trace_header_for` excludes the entire SDK ingestion origin. |
+| `propagate_response_trace_header` | `false` | Opt in (`Config::with_propagate_response_trace_header`) to add `X-DebugBundle-Trace-Id` onto every outgoing HTTP response even when the incoming request did not include a trace header. Requests carrying an incoming `X-DebugBundle-Trace-Id` still echo the resolved trace ID. |
 
 `Config::new(token, service)` applies the defaults above. `Config::local(service,
 directory)` changes mode and local event directory. `Config::from_env()` reads

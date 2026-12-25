@@ -52,6 +52,7 @@ pub struct Config {
     pub probe_flush_on_error: bool,
     pub probes_poll_interval: Duration,
     pub trace_propagation_targets: Vec<String>,
+    pub propagate_response_trace_header: bool,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -88,6 +89,7 @@ impl Default for Config {
             probe_flush_on_error: true,
             probes_poll_interval: Duration::from_secs(60),
             trace_propagation_targets: Vec::new(),
+            propagate_response_trace_header: false,
         }
     }
 }
@@ -136,6 +138,12 @@ impl Config {
         fields: impl IntoIterator<Item = impl Into<String>>,
     ) -> Self {
         self.redact_exact_fields = fields.into_iter().map(Into::into).collect();
+        self
+    }
+    /// Opt in to adding `X-DebugBundle-Trace-Id` to every outgoing HTTP response
+    /// even when the incoming request did not include a trace header.
+    pub fn with_propagate_response_trace_header(mut self, propagate: bool) -> Self {
+        self.propagate_response_trace_header = propagate;
         self
     }
     pub fn validate(&self) -> Result<(), ConfigError> {
