@@ -1,7 +1,7 @@
 //! Mandatory bounded telemetry protection; extra keys only extend the baseline.
-use regex::{Captures, Regex};
+use regex::{Captures, Regex, Replacer};
 use serde_json::{Map, Value};
-use std::{collections::HashSet, sync::LazyLock};
+use std::{borrow::Cow, collections::HashSet, sync::LazyLock};
 
 pub const REDACTED: &str = "[REDACTED]";
 const MAX_BYTES: usize = 256 * 1024;
@@ -72,8 +72,7 @@ const FIELDS: &[&str] = &[
 struct Patterns {
     header: Regex,
     bearer: Regex,
-    token: Regex,
-    provider_tokens: Vec<Regex>,
+    tokens: Regex,
     ssn: Regex,
     pem: Regex,
     pem_start: Regex,
@@ -93,20 +92,21 @@ static PATTERNS: LazyLock<Option<Patterns>> = LazyLock::new(|| {
     Some(Patterns {
         header: Regex::new(r"(?i)\b(Authorization|Proxy-Authorization|Cookie|Set-Cookie)\s*:\s*[^\r\n]*").ok()?,
         bearer: Regex::new(r"(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/-]{4,}={0,2}").ok()?,
-        token: Regex::new(r"\bdbundle_(?:proj|mem|sec|probe|agent|invite|org_invite|org_transfer|whsec|asec)_[A-Za-z0-9_-]+\b").ok()?,
-        provider_tokens: vec![
-            Regex::new(r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b").ok()?,
-            Regex::new(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b").ok()?,
-            Regex::new(r"\b(?:(?:sk|rk)_(?:live|test)_[0-9A-Za-z]{16,}|whsec_[0-9A-Za-z]{16,})\b").ok()?,
-            Regex::new(r"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})\b").ok()?,
-            Regex::new(r"\bsk-(?:proj-|ant-)[A-Za-z0-9_-]{20,}\b").ok()?,
-            Regex::new(r"\bAIza[0-9A-Za-z_-]{35}\b").ok()?,
-            Regex::new(r"\bxox[bpears]-[0-9A-Za-z-]{10,}\b").ok()?,
-            Regex::new(r"\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}\b").ok()?,
-            Regex::new(r"\bsbp_[a-f0-9]{40}\b").ok()?,
-            Regex::new(r"\bre_[A-Za-z0-9_]{20,}\b").ok()?,
-            Regex::new(r"\b(?:npm_[A-Za-z0-9]{36}|pypi-[A-Za-z0-9_-]{20,})\b").ok()?,
-        ],
+        tokens: Regex::new(concat!(
+            r"\bdbundle_(?:proj|mem|sec|probe|agent|invite|org_invite|org_transfer|whsec|asec)_[A-Za-z0-9_-]+\b",
+            r"|\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b",
+            r"|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b",
+            r"|\b(?:(?:sk|rk)_(?:live|test)_[0-9A-Za-z]{16,}|whsec_[0-9A-Za-z]{16,})\b",
+            r"|\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})\b",
+            r"|\bsk-(?:proj-|ant-)[A-Za-z0-9_-]{20,}\b",
+            r"|\bAIza[0-9A-Za-z_-]{35}\b",
+            r"|\bxox[bpears]-[0-9A-Za-z-]{10,}\b",
+            r"|\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}\b",
+            r"|\bsbp_[a-f0-9]{40}\b",
+            r"|\bre_[A-Za-z0-9_]{20,}\b",
+            r"|\b(?:npm_[A-Za-z0-9]{36}|pypi-[A-Za-z0-9_-]{20,})\b",
+        ))
+        .ok()?,
         ssn: Regex::new(r"\d{3}-\d{2}-\d{4}").ok()?,
         pem: Regex::new(r"(?i)-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY(?: BLOCK)?-----[\s\S]*?-----END (?:RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY(?: BLOCK)?-----").ok()?,
         pem_start: Regex::new(r"(?i)-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY(?: BLOCK)?-----").ok()?,
@@ -221,7 +221,7 @@ impl Privacy {
                 continue;
             }
             budget.charge(key.len())?;
-            if self.scrub(key, true)? != *key {
+            if self.scrub(key, true)?.as_ref() != key {
                 continue;
             }
             let cleaned = if self.sensitive_key(key) {
@@ -262,7 +262,9 @@ impl Privacy {
         if text.len() > 16 * 1024 {
             return REDACTED.into();
         }
-        self.scrub(text, true).unwrap_or_else(|| REDACTED.into())
+        self.scrub(text, true)
+            .map(Cow::into_owned)
+            .unwrap_or_else(|| REDACTED.into())
     }
 
     pub fn sensitive_key(&self, key: &str) -> bool {
@@ -274,10 +276,17 @@ impl Privacy {
         if self.exact_sensitive_key(key) {
             return true;
         }
+        let trimmed = key.trim();
+        if trimmed
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        {
+            return self.fields.contains(trimmed);
+        }
         let Some(p) = PATTERNS.as_ref() else {
             return true;
         };
-        let acronym_split = p.acronym_camel.replace_all(key.trim(), "${1}_${2}");
+        let acronym_split = p.acronym_camel.replace_all(trimmed, "${1}_${2}");
         let expanded = p
             .camel
             .replace_all(&acronym_split, "${1}_${2}")
@@ -334,13 +343,13 @@ impl Privacy {
                     }
                 }
                 let output = self.scrub(s, true)?;
-                if output == *s
+                if output.as_ref() == s
                     && (trimmed.starts_with('{') || trimmed.starts_with('['))
                     && PATTERNS.as_ref()?.malformed.is_match(trimmed)
                 {
                     return Some(Value::String(REDACTED.into()));
                 }
-                Some(Value::String(output))
+                Some(Value::String(output.into_owned()))
             }
             Value::Object(values) => {
                 if values.len() > 256 {
@@ -382,104 +391,111 @@ impl Privacy {
         }
     }
 
-    fn scrub(&self, input: &str, scan_urls: bool) -> Option<String> {
+    fn scrub<'a>(&self, input: &'a str, scan_urls: bool) -> Option<Cow<'a, str>> {
         let p = PATTERNS.as_ref()?;
-        if p.pem_start.is_match(input) && !p.pem.is_match(input) {
-            return Some(REDACTED.into());
+        if input.contains("-----") && p.pem_start.is_match(input) && !p.pem.is_match(input) {
+            return Some(Cow::Borrowed(REDACTED));
         }
         // Targeted decoding of percent-encoded sensitive assignments without failing on
         // benign `%` sequences (for example `100% done`).
         let mut output = self.scrub_percent_assignments(input, &p.percent_assignment);
         // Scrub URLs and database/broker connection strings before generic assignments so
         // `scheme://user:secret@host` retains host/port context and `%5BREDACTED%5D` queries.
-        if scan_urls {
-            output = p
-                .url
-                .replace_all(&output, |cap: &Captures<'_>| {
-                    let candidate = cap[0].trim_end_matches([')', '.', ',', ';']);
-                    let suffix = &cap[0][candidate.len()..];
-                    format!(
-                        "{}{suffix}",
-                        self.scrub_url(candidate, p)
-                            .unwrap_or_else(|| REDACTED.into())
-                    )
+        if scan_urls && output.contains("://") {
+            output = replace_cow(output, &p.url, |cap: &Captures<'_>| {
+                let candidate = cap[0].trim_end_matches([')', '.', ',', ';']);
+                let suffix = &cap[0][candidate.len()..];
+                format!(
+                    "{}{suffix}",
+                    self.scrub_url(candidate, p)
+                        .unwrap_or_else(|| REDACTED.into())
+                )
+            });
+        }
+        if output.contains("-----") {
+            output = replace_cow(output, &p.pem, REDACTED);
+        }
+        if output.as_bytes().contains(&b':') {
+            output = replace_cow(output, &p.header, "${1}: [REDACTED]");
+        }
+        if output.as_bytes().iter().any(|&b| b <= b' ' || b >= 0x80) {
+            if let Cow::Owned(updated) = {
+                let current: &str = &output;
+                p.bearer.replace_all(current, |cap: &Captures<'_>| {
+                    let (Some(found), Some(scheme)) = (cap.get(0), cap.get(1)) else {
+                        return String::new();
+                    };
+                    let after = current[found.end()..].bytes().next();
+                    if after.is_some_and(bearer_token_byte) {
+                        found.as_str().to_owned()
+                    } else {
+                        format!("{} {REDACTED}", scheme.as_str())
+                    }
                 })
-                .into_owned();
+            } {
+                output = Cow::Owned(updated);
+            }
         }
-        output = p.pem.replace_all(&output, REDACTED).into_owned();
-        output = p
-            .header
-            .replace_all(&output, "${1}: [REDACTED]")
-            .into_owned();
-        let before_bearer = output.clone();
-        output = p
-            .bearer
-            .replace_all(&before_bearer, |cap: &Captures<'_>| {
-                let (Some(found), Some(scheme)) = (cap.get(0), cap.get(1)) else {
-                    return String::new();
-                };
-                let after = before_bearer[found.end()..].bytes().next();
-                if after.is_some_and(bearer_token_byte) {
-                    found.as_str().to_owned()
-                } else {
-                    format!("{} {REDACTED}", scheme.as_str())
-                }
-            })
-            .into_owned();
-        output = p.token.replace_all(&output, REDACTED).into_owned();
-        for pattern in &p.provider_tokens {
-            output = pattern.replace_all(&output, REDACTED).into_owned();
+        output = replace_cow(output, &p.tokens, REDACTED);
+        if output.as_bytes().contains(&b'-') {
+            if let Cow::Owned(updated) = {
+                let current: &str = &output;
+                p.ssn.replace_all(current, |cap: &Captures<'_>| {
+                    let Some(found) = cap.get(0) else {
+                        return String::new();
+                    };
+                    let before = current[..found.start()].bytes().next_back();
+                    let after = current[found.end()..].bytes().next();
+                    if before.is_some_and(identifier)
+                        || after.is_some_and(identifier)
+                        || !valid_ssn(found.as_str())
+                    {
+                        found.as_str().to_owned()
+                    } else {
+                        REDACTED.into()
+                    }
+                })
+            } {
+                output = Cow::Owned(updated);
+            }
         }
-        let before_ssn = output.clone();
-        output = p
-            .ssn
-            .replace_all(&before_ssn, |cap: &Captures<'_>| {
-                let Some(found) = cap.get(0) else {
-                    return String::new();
-                };
-                let before = before_ssn[..found.start()].bytes().next_back();
-                let after = before_ssn[found.end()..].bytes().next();
-                if before.is_some_and(identifier)
-                    || after.is_some_and(identifier)
-                    || !valid_ssn(found.as_str())
-                {
-                    found.as_str().to_owned()
-                } else {
-                    REDACTED.into()
-                }
-            })
-            .into_owned();
-        output = self.scrub_generic_assignments(&output, &p.generic_assignment);
+        output = self.scrub_generic_assignments(output, &p.generic_assignment);
         if let Some(custom_broad) = self.custom_broad_assignment.as_ref() {
-            output = custom_broad
-                .replace_all(&output, "${1}${2}[REDACTED]")
-                .into_owned();
+            if output.as_bytes().iter().any(|&b| b == b':' || b == b'=') {
+                output = replace_cow(output, custom_broad, "${1}${2}[REDACTED]");
+            }
         }
-        output = self.scrub_exact_assignments(&output, &p.value);
-        let original = output.clone();
-        output = p
-            .card
-            .replace_all(&original, |cap: &Captures<'_>| {
-                let Some(found) = cap.get(0) else {
-                    return String::new();
-                };
-                let before = original[..found.start()].bytes().next_back();
-                let after = original[found.end()..].bytes().next();
-                if before.is_some_and(identifier)
-                    || after.is_some_and(identifier)
-                    || !valid_card(found.as_str())
-                {
-                    found.as_str().to_owned()
-                } else {
-                    REDACTED.into()
-                }
-            })
-            .into_owned();
+        output = self.scrub_exact_assignments(output, &p.value);
+        if output.as_bytes().iter().any(u8::is_ascii_digit) {
+            if let Cow::Owned(updated) = {
+                let current: &str = &output;
+                p.card.replace_all(current, |cap: &Captures<'_>| {
+                    let Some(found) = cap.get(0) else {
+                        return String::new();
+                    };
+                    let before = current[..found.start()].bytes().next_back();
+                    let after = current[found.end()..].bytes().next();
+                    if before.is_some_and(identifier)
+                        || after.is_some_and(identifier)
+                        || !valid_card(found.as_str())
+                    {
+                        found.as_str().to_owned()
+                    } else {
+                        REDACTED.into()
+                    }
+                })
+            } {
+                output = Cow::Owned(updated);
+            }
+        }
         Some(output)
     }
 
-    fn scrub_percent_assignments(&self, input: &str, pattern: &Regex) -> String {
-        let mut output = String::with_capacity(input.len());
+    fn scrub_percent_assignments<'a>(&self, input: &'a str, pattern: &Regex) -> Cow<'a, str> {
+        if !input.as_bytes().contains(&b'%') {
+            return Cow::Borrowed(input);
+        }
+        let mut output: Option<String> = None;
         let mut cursor = 0;
         let mut copied = 0;
         while let Some(cap) = pattern.captures_at(input, cursor) {
@@ -494,90 +510,125 @@ impl Privacy {
                 } else {
                     '='
                 };
-                output.push_str(&input[copied..full.start()]);
-                output.push_str(lhs.as_str());
-                output.push(sep);
-                output.push_str(REDACTED);
+                let buf = output.get_or_insert_with(|| String::with_capacity(input.len()));
+                buf.push_str(&input[copied..full.start()]);
+                buf.push_str(lhs.as_str());
+                buf.push(sep);
+                buf.push_str(REDACTED);
                 copied = full.end();
                 cursor = full.end();
                 continue;
             }
             cursor = sep_hex.end();
         }
-        output.push_str(&input[copied..]);
-        output
-    }
-
-    fn scrub_generic_assignments(&self, input: &str, pattern: &Regex) -> String {
-        let mut output = String::with_capacity(input.len());
-        let mut cursor = 0;
-        let mut copied = 0;
-        while let Some(cap) = pattern.captures_at(input, cursor) {
-            let (Some(full), Some(lhs), Some(sep), Some(raw_val)) =
-                (cap.get(0), cap.get(1), cap.get(2), cap.get(3))
-            else {
-                break;
-            };
-            let before = input[..full.start()].bytes().next_back();
-            if !before.is_some_and(assignment_key_byte)
-                && !already_redacted(raw_val.as_str())
-                && self.sensitive_key(lhs.as_str())
-            {
-                output.push_str(&input[copied..full.start()]);
-                output.push_str(lhs.as_str());
-                output.push_str(sep.as_str());
-                output.push_str(REDACTED);
-                copied = full.end();
-                cursor = full.end();
-                continue;
+        match output {
+            Some(mut buf) => {
+                buf.push_str(&input[copied..]);
+                Cow::Owned(buf)
             }
-            cursor = if already_redacted(raw_val.as_str()) {
-                full.end()
-            } else {
-                sep.end()
-            };
+            None => Cow::Borrowed(input),
         }
-        output.push_str(&input[copied..]);
-        output
     }
 
-    fn scrub_exact_assignments(&self, input: &str, value_pattern: &Regex) -> String {
-        let Some(regex) = self.exact_assignment.as_ref() else {
-            return input.to_owned();
+    fn scrub_generic_assignments<'a>(&self, input: Cow<'a, str>, pattern: &Regex) -> Cow<'a, str> {
+        if !input.as_bytes().iter().any(|&b| b == b':' || b == b'=') {
+            return input;
+        }
+        let updated = {
+            let src: &str = &input;
+            let mut output: Option<String> = None;
+            let mut cursor = 0;
+            let mut copied = 0;
+            while let Some(cap) = pattern.captures_at(src, cursor) {
+                let (Some(full), Some(lhs), Some(sep), Some(raw_val)) =
+                    (cap.get(0), cap.get(1), cap.get(2), cap.get(3))
+                else {
+                    break;
+                };
+                let before = src[..full.start()].bytes().next_back();
+                if !before.is_some_and(assignment_key_byte)
+                    && !already_redacted(raw_val.as_str())
+                    && self.sensitive_key(lhs.as_str())
+                {
+                    let buf = output.get_or_insert_with(|| String::with_capacity(src.len()));
+                    buf.push_str(&src[copied..full.start()]);
+                    buf.push_str(lhs.as_str());
+                    buf.push_str(sep.as_str());
+                    buf.push_str(REDACTED);
+                    copied = full.end();
+                    cursor = full.end();
+                    continue;
+                }
+                cursor = if already_redacted(raw_val.as_str()) {
+                    full.end()
+                } else {
+                    sep.end()
+                };
+            }
+            output.map(|mut buf| {
+                buf.push_str(&src[copied..]);
+                buf
+            })
         };
-        let mut output = String::with_capacity(input.len());
-        let mut cursor = 0;
-        let mut copied = 0;
-        while let Some(cap) = regex.captures_at(input, cursor) {
-            let (Some(full), Some(key), Some(sep)) = (cap.get(0), cap.get(1), cap.get(2)) else {
-                break;
-            };
-            let before = input[..key.start()].bytes().next_back();
-            let after = input[key.end()..].bytes().next();
-            let valid_key = self
-                .exact_fields
-                .contains(&key.as_str().to_ascii_lowercase());
-            if valid_key && !before.is_some_and(identifier) && !after.is_some_and(identifier) {
-                if let Some(value) = value_pattern.find(&input[sep.end()..]) {
-                    if !already_redacted(value.as_str()) {
-                        output.push_str(&input[copied..full.start()]);
-                        output.push_str(key.as_str());
-                        output.push_str(sep.as_str());
-                        output.push_str(REDACTED);
-                        copied = sep.end() + value.end();
-                        cursor = copied;
-                        continue;
+        match updated {
+            Some(buf) => Cow::Owned(buf),
+            None => input,
+        }
+    }
+
+    fn scrub_exact_assignments<'a>(
+        &self,
+        input: Cow<'a, str>,
+        value_pattern: &Regex,
+    ) -> Cow<'a, str> {
+        let Some(regex) = self.exact_assignment.as_ref() else {
+            return input;
+        };
+        if !input.as_bytes().iter().any(|&b| b == b':' || b == b'=') {
+            return input;
+        }
+        let updated = {
+            let src: &str = &input;
+            let mut output: Option<String> = None;
+            let mut cursor = 0;
+            let mut copied = 0;
+            while let Some(cap) = regex.captures_at(src, cursor) {
+                let (Some(full), Some(key), Some(sep)) = (cap.get(0), cap.get(1), cap.get(2))
+                else {
+                    break;
+                };
+                let before = src[..key.start()].bytes().next_back();
+                let after = src[key.end()..].bytes().next();
+                let valid_key = self
+                    .exact_fields
+                    .contains(&key.as_str().to_ascii_lowercase());
+                if valid_key && !before.is_some_and(identifier) && !after.is_some_and(identifier) {
+                    if let Some(value) = value_pattern.find(&src[sep.end()..]) {
+                        if !already_redacted(value.as_str()) {
+                            let buf =
+                                output.get_or_insert_with(|| String::with_capacity(src.len()));
+                            buf.push_str(&src[copied..full.start()]);
+                            buf.push_str(key.as_str());
+                            buf.push_str(sep.as_str());
+                            buf.push_str(REDACTED);
+                            copied = sep.end() + value.end();
+                            cursor = copied;
+                            continue;
+                        }
                     }
                 }
+                let step = src[full.start()..].chars().next().map_or(1, char::len_utf8);
+                cursor = full.start() + step;
             }
-            let step = input[full.start()..]
-                .chars()
-                .next()
-                .map_or(1, char::len_utf8);
-            cursor = full.start() + step;
+            output.map(|mut buf| {
+                buf.push_str(&src[copied..]);
+                buf
+            })
+        };
+        match updated {
+            Some(buf) => Cow::Owned(buf),
+            None => input,
         }
-        output.push_str(&input[copied..]);
-        output
     }
 
     fn scrub_url(&self, input: &str, p: &Patterns) -> Option<String> {
@@ -610,10 +661,10 @@ impl Privacy {
                 let (raw_key, raw_value) = pair.split_once('=').unwrap_or((pair, ""));
                 let key = strict_decode(raw_key, true)?;
                 let mut value = strict_decode(raw_value, true)?;
-                if key.len() > 128 || self.scrub(&key, false)? != key {
+                if key.len() > 128 || self.scrub(&key, false)?.as_ref() != key {
                     continue;
                 }
-                if self.sensitive_key(&key) || self.scrub(&value, false)? != value {
+                if self.sensitive_key(&key) || self.scrub(&value, false)?.as_ref() != value {
                     value = REDACTED.into();
                 }
                 pairs.push((key, value));
@@ -636,6 +687,12 @@ impl Budget {
     fn charge(&mut self, bytes: usize) -> Option<()> {
         self.bytes = self.bytes.checked_add(bytes)?;
         (self.bytes <= MAX_BYTES).then_some(())
+    }
+}
+fn replace_cow<'a>(input: Cow<'a, str>, re: &Regex, replacement: impl Replacer) -> Cow<'a, str> {
+    match re.replace_all(&input, replacement) {
+        Cow::Borrowed(_) => input,
+        Cow::Owned(updated) => Cow::Owned(updated),
     }
 }
 fn canonical_key(s: &str) -> String {

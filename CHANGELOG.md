@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-25
+
+- Eliminate intermediate string allocations and combine provider token regex scanning in `Privacy::scrub` and `Privacy::sensitive_key` so ordinary capture stays well within caller allocation and latency budgets.
+
 ## [1.3.0] - 2026-12-25
 
 - Expand telemetry privacy redaction to cover acronym keys, database/broker connection strings, provider tokens, Slack/Discord webhook URLs, PEM private keys, SSNs, `_debug_probe` parameters, percent-encoded pairs, and padded JSON strings aligned with the shared privacy conformance corpus.
