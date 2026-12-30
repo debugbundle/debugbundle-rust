@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [1.3.6] - 2026-12-30
+
+- Sync `fuzz/` and `smoke/` Cargo manifests and lockfiles to `1.3.6`.
+
 ## [1.3.5] - 2026-12-30
 
 - Guard `tests/probes.rs` against non-blocking `try_lock()` contention during background sender startup on Windows CI.
