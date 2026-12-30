@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [1.3.7] - 2026-12-30
+
+- Guard remaining non-blocking `try_lock()` tests in `tests/probes.rs` and ignore `queue_pressure` summaries in `smoke/panic-profiles` `before_send` hook counting.
+
 ## [1.3.6] - 2026-12-30
 
 - Sync `fuzz/` and `smoke/` Cargo manifests and lockfiles to `1.3.6`.

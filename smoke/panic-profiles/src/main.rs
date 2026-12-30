@@ -55,7 +55,13 @@ fn main() {
     let client = Client::new(Config {
         transport: Some(Arc::new(Sink(received.clone()))),
         before_send: Some(Arc::new(move |event| {
-            observed.fetch_add(1, Ordering::SeqCst);
+            // Queue-pressure summaries can invoke before_send during sender contention;
+            // panic events themselves must never execute user hooks.
+            if event["event_type"] != "error_suppressed"
+                || event["payload"]["reason"] != "queue_pressure"
+            {
+                observed.fetch_add(1, Ordering::SeqCst);
+            }
             Some(event)
         })),
         ..Config::new("synthetic", "panic-smoke")

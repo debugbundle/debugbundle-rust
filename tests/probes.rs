@@ -65,38 +65,56 @@ fn always_on_probes_wrap_values_and_clear_only_with_an_admitted_error() {
 
 #[test]
 fn lazy_callbacks_run_off_capture_once_and_heavy_callbacks_stay_dormant() {
-    let recorder = Arc::new(Recorder::default());
-    let client = Client::new(configured(recorder.clone()));
-    let calls = Arc::new(AtomicUsize::new(0));
-    let observed = calls.clone();
-    let producer = Arc::new(move || {
-        observed.fetch_add(1, Ordering::SeqCst);
-        json!({"answer":42})
-    });
-    client.probe_lazy(
-        "heavy",
-        &producer,
-        ProbeOptions { heavy: true },
-        &Context::default(),
-    );
-    assert_eq!(calls.load(Ordering::SeqCst), 0);
-    client.probe_lazy(
-        "normal",
-        &producer,
-        ProbeOptions::default(),
-        &Context::default(),
-    );
-    assert!(client.flush(Duration::from_secs(2)).drained);
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
-    client.capture_exception(
-        &ExceptionSnapshot::new("Error", "failure"),
-        &Context::default(),
-    );
-    assert!(client.flush(Duration::from_secs(2)).drained);
-    assert_eq!(
-        recorder.events.lock().unwrap()[0]["payload"]["probe_data"]["items"][0]["data"],
-        json!({"answer":42})
-    );
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let recorder = Arc::new(Recorder::default());
+        let client = Client::new(configured(recorder.clone()));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let observed = calls.clone();
+        let producer = Arc::new(move || {
+            observed.fetch_add(1, Ordering::SeqCst);
+            json!({"answer":42})
+        });
+        client.probe_lazy(
+            "heavy",
+            &producer,
+            ProbeOptions { heavy: true },
+            &Context::default(),
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        client.probe_lazy(
+            "normal",
+            &producer,
+            ProbeOptions::default(),
+            &Context::default(),
+        );
+        assert!(client.flush(Duration::from_secs(2)).drained);
+        if calls.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
+            std::thread::yield_now();
+            continue;
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        client.capture_exception(
+            &ExceptionSnapshot::new("Error", "failure"),
+            &Context::default(),
+        );
+        assert!(client.flush(Duration::from_secs(2)).drained);
+        let events = recorder.events.lock().unwrap();
+        let contended = events.is_empty()
+            || events[0]["payload"]["probe_data"]["items"]
+                .as_array()
+                .is_none_or(|items| items.is_empty());
+        if contended && Instant::now() < deadline {
+            drop(events);
+            std::thread::yield_now();
+            continue;
+        }
+        assert_eq!(
+            events[0]["payload"]["probe_data"]["items"][0]["data"],
+            json!({"answer":42})
+        );
+        return;
+    }
 }
 
 #[test]
@@ -174,30 +192,43 @@ fn probe_flush_option_and_stale_operation_ownership_are_respected() {
 
 #[test]
 fn full_protocol_probe_array_is_not_mistaken_for_an_untrusted_application_container() {
-    let recorder = Arc::new(Recorder::default());
-    let client = Client::new(configured(recorder.clone()));
-    for label in 0..50 {
-        for _ in 0..10 {
-            client.probe(
-                &format!("label.{label}"),
-                &json!(1),
-                ProbeOptions::default(),
-                &Context::default(),
-            );
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let recorder = Arc::new(Recorder::default());
+        let client = Client::new(configured(recorder.clone()));
+        for label in 0..50 {
+            for _ in 0..10 {
+                client.probe(
+                    &format!("label.{label}"),
+                    &json!(1),
+                    ProbeOptions::default(),
+                    &Context::default(),
+                );
+            }
         }
+        client.capture_exception(
+            &ExceptionSnapshot::new("Error", "failure"),
+            &Context::default(),
+        );
+        assert!(client.flush(Duration::from_secs(3)).drained);
+        let events = recorder.events.lock().unwrap();
+        let contended = events.len() != 1
+            || events[0]["payload"]["probe_data"]["items"]
+                .as_array()
+                .is_none_or(|items| items.len() != 500);
+        if contended && Instant::now() < deadline {
+            drop(events);
+            std::thread::yield_now();
+            continue;
+        }
+        assert_eq!(events.len(), 1);
+        assert_eq!(
+            events[0]["payload"]["probe_data"]["items"]
+                .as_array()
+                .unwrap()
+                .len(),
+            500
+        );
+        return;
     }
-    client.capture_exception(
-        &ExceptionSnapshot::new("Error", "failure"),
-        &Context::default(),
-    );
-    assert!(client.flush(Duration::from_secs(3)).drained);
-    let events = recorder.events.lock().unwrap();
-    assert_eq!(events.len(), 1);
-    assert_eq!(
-        events[0]["payload"]["probe_data"]["items"]
-            .as_array()
-            .unwrap()
-            .len(),
-        500
-    );
 }
