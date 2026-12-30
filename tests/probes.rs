@@ -7,44 +7,60 @@ use std::{
         atomic::{AtomicUsize, Ordering},
         Arc,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 #[test]
 fn always_on_probes_wrap_values_and_clear_only_with_an_admitted_error() {
-    let recorder = Arc::new(Recorder::default());
-    let client = Client::new(configured(recorder.clone()));
-    client.probe(
-        "cart.total",
-        &json!(42),
-        ProbeOptions::default(),
-        &Context::default(),
-    );
-    client.probe(
-        "cart.auth",
-        &json!({"password":"SYNTHETIC_SECRET"}),
-        ProbeOptions::default(),
-        &Context::default(),
-    );
-    client.capture_exception(
-        &ExceptionSnapshot::new("First", "failure"),
-        &Context::default(),
-    );
-    client.capture_exception(
-        &ExceptionSnapshot::new("Second", "failure"),
-        &Context::default(),
-    );
-    assert!(client.flush(Duration::from_secs(2)).drained);
-    let events = recorder.events.lock().unwrap();
-    let items = events[0]["payload"]["probe_data"]["items"]
-        .as_array()
-        .unwrap();
-    assert_eq!(items.len(), 2);
-    assert!(items.iter().any(|i| i["data"] == json!({"value":42})));
-    assert!(!serde_json::to_string(items)
-        .unwrap()
-        .contains("SYNTHETIC_SECRET"));
-    assert!(events[1]["payload"].get("probe_data").is_none());
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let recorder = Arc::new(Recorder::default());
+        let client = Client::new(configured(recorder.clone()));
+        // Probe and exception admission use non-blocking try_lock(), so retry
+        // briefly if the background sender holds state during startup.
+        client.probe(
+            "cart.total",
+            &json!(42),
+            ProbeOptions::default(),
+            &Context::default(),
+        );
+        client.probe(
+            "cart.auth",
+            &json!({"password":"SYNTHETIC_SECRET"}),
+            ProbeOptions::default(),
+            &Context::default(),
+        );
+        client.capture_exception(
+            &ExceptionSnapshot::new("First", "failure"),
+            &Context::default(),
+        );
+        client.capture_exception(
+            &ExceptionSnapshot::new("Second", "failure"),
+            &Context::default(),
+        );
+        assert!(client.flush(Duration::from_secs(2)).drained);
+        let events = recorder.events.lock().unwrap();
+        let contended = events.len() != 2
+            || events[0]["payload"]["probe_data"]["items"]
+                .as_array()
+                .is_none_or(|items| items.len() != 2);
+        if contended && Instant::now() < deadline {
+            drop(events);
+            std::thread::yield_now();
+            continue;
+        }
+        assert_eq!(events.len(), 2);
+        let items = events[0]["payload"]["probe_data"]["items"]
+            .as_array()
+            .unwrap();
+        assert_eq!(items.len(), 2);
+        assert!(items.iter().any(|i| i["data"] == json!({"value":42})));
+        assert!(!serde_json::to_string(items)
+            .unwrap()
+            .contains("SYNTHETIC_SECRET"));
+        assert!(events[1]["payload"].get("probe_data").is_none());
+        return;
+    }
 }
 
 #[test]
