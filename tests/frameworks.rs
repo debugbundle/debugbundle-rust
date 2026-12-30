@@ -412,35 +412,49 @@ async fn actix_skips_4xx_errors_as_backend_exceptions() {
             ))
             .route(
                 "/bad",
-                web::post().to(|| async { Err::<HttpResponse, _>(error::ErrorBadRequest("bad json")) }),
+                web::post()
+                    .to(|| async { Err::<HttpResponse, _>(error::ErrorBadRequest("bad json")) }),
             ),
     )
     .await;
 
-    let response = test::call_service(
-        &app,
-        test::TestRequest::post().uri("/bad").to_request(),
-    )
-    .await;
+    let response =
+        test::call_service(&app, test::TestRequest::post().uri("/bad").to_request()).await;
     assert_eq!(response.status(), 400);
 
     // Exercise the actual Err(error) branch returned from an inner middleware to DebugBundleMiddleware.
-    assert!(test::try_call_service(&app, test::TestRequest::post().uri("/mw-400").to_request()).await.is_err());
-    assert!(test::try_call_service(&app, test::TestRequest::post().uri("/mw-429").to_request()).await.is_err());
+    assert!(
+        test::try_call_service(&app, test::TestRequest::post().uri("/mw-400").to_request())
+            .await
+            .is_err()
+    );
+    assert!(
+        test::try_call_service(&app, test::TestRequest::post().uri("/mw-429").to_request())
+            .await
+            .is_err()
+    );
     assert!(client.flush_async(Duration::from_secs(2)).await.drained);
     {
         let events = recorder.events.lock().unwrap();
         assert!(
-            events.iter().all(|event| event["event_type"] != "backend_exception"),
+            events
+                .iter()
+                .all(|event| event["event_type"] != "backend_exception"),
             "4xx Actix errors must not emit backend_exception: {events:?}"
         );
     }
 
-    assert!(test::try_call_service(&app, test::TestRequest::post().uri("/mw-500").to_request()).await.is_err());
+    assert!(
+        test::try_call_service(&app, test::TestRequest::post().uri("/mw-500").to_request())
+            .await
+            .is_err()
+    );
     assert!(client.flush_async(Duration::from_secs(2)).await.drained);
     let events = recorder.events.lock().unwrap();
     assert!(
-        events.iter().any(|event| event["event_type"] == "backend_exception"),
+        events
+            .iter()
+            .any(|event| event["event_type"] == "backend_exception"),
         "5xx Actix Err(error) must still emit backend_exception: {events:?}"
     );
 }

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [1.3.4] - 2026-12-30
+
+- Format `tests/frameworks.rs` with `rustfmt` so SDK qualification passes.
+
 ## [1.3.3] - 2026-12-30
 
 - Actix-web middleware: route 4xx `Err(error)` responses through `scope.headers(status, None)` instead of emitting `backend_exception`, while preserving 5xx `backend_exception` capture.
