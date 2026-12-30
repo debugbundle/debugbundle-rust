@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [1.3.3] - 2026-12-30
+
+- Actix-web middleware: route 4xx `Err(error)` responses through `scope.headers(status, None)` instead of emitting `backend_exception`, while preserving 5xx `backend_exception` capture.
+
 ## [1.3.2] - 2026-12-25
 
 - Fix background flush contention in `tower::tests::tower_defers_header_map_allocation_on_200_ok_and_materializes_when_captured` by batching test events until explicit `flush_async`.

@@ -377,3 +377,70 @@ async fn actix_preserves_non_send_application_state_and_native_trace_response() 
     assert_eq!(events[0]["service"]["framework"], "actix-web");
     assert_eq!(events[0]["correlation"]["request_id"], "req-actix-42");
 }
+
+#[cfg(feature = "actix-web")]
+#[actix_web::test]
+async fn actix_skips_4xx_errors_as_backend_exceptions() {
+    use actix_web::dev::Service;
+    use actix_web::{error, test, web, App, HttpResponse};
+    let recorder = Arc::new(Recorder::default());
+    let client = Client::new(configured(recorder.clone()));
+    let app = test::init_service(
+        App::new()
+            .wrap_fn(|req, srv| {
+                let path = req.path().to_string();
+                let fut = if path.starts_with("/mw-") {
+                    None
+                } else {
+                    Some(srv.call(req))
+                };
+                async move {
+                    if path == "/mw-400" {
+                        return Err(error::ErrorBadRequest("middleware bad json"));
+                    }
+                    if path == "/mw-429" {
+                        return Err(error::ErrorTooManyRequests("slow down"));
+                    }
+                    if path == "/mw-500" {
+                        return Err(error::ErrorInternalServerError("middleware boom"));
+                    }
+                    fut.unwrap().await
+                }
+            })
+            .wrap(debugbundle::actix_web::DebugBundleMiddleware::new(
+                client.clone(),
+            ))
+            .route(
+                "/bad",
+                web::post().to(|| async { Err::<HttpResponse, _>(error::ErrorBadRequest("bad json")) }),
+            ),
+    )
+    .await;
+
+    let response = test::call_service(
+        &app,
+        test::TestRequest::post().uri("/bad").to_request(),
+    )
+    .await;
+    assert_eq!(response.status(), 400);
+
+    // Exercise the actual Err(error) branch returned from an inner middleware to DebugBundleMiddleware.
+    assert!(test::try_call_service(&app, test::TestRequest::post().uri("/mw-400").to_request()).await.is_err());
+    assert!(test::try_call_service(&app, test::TestRequest::post().uri("/mw-429").to_request()).await.is_err());
+    assert!(client.flush_async(Duration::from_secs(2)).await.drained);
+    {
+        let events = recorder.events.lock().unwrap();
+        assert!(
+            events.iter().all(|event| event["event_type"] != "backend_exception"),
+            "4xx Actix errors must not emit backend_exception: {events:?}"
+        );
+    }
+
+    assert!(test::try_call_service(&app, test::TestRequest::post().uri("/mw-500").to_request()).await.is_err());
+    assert!(client.flush_async(Duration::from_secs(2)).await.drained);
+    let events = recorder.events.lock().unwrap();
+    assert!(
+        events.iter().any(|event| event["event_type"] == "backend_exception"),
+        "5xx Actix Err(error) must still emit backend_exception: {events:?}"
+    );
+}

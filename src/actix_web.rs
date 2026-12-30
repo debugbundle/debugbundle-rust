@@ -161,7 +161,12 @@ where
             match result {
                 Err(error) => {
                     if let Some(scope) = lifecycle {
-                        scope.error(&error);
+                        let status = error.as_response_error().status_code().as_u16();
+                        if (400..500).contains(&status) {
+                            scope.headers(status, None);
+                        } else {
+                            scope.error(&error);
+                        }
                     }
                     Err(error)
                 }
